@@ -18,3 +18,11 @@ install: >-
   uv venv --python 3.12 /opt/harness/venv
   && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
 serve: /opt/harness/venv/bin/python {src}/serve.py
+env:
+  ENG_LAYER: "1"
+  ENG_STEPS: "1"
+  RULES_CORE_TOKENS: "30000"
+  RULES_ENTITY_TOKENS: "30000"
+  RULES_DELTA_TOKENS: "6000"
+  MAX_STEPS: "8"
+  ENG_DIAG_DIR: "/logs/agent/eng"   # dev runs only: saves each step's context and transcript; remove before submitting
