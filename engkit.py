@@ -39,6 +39,8 @@ import zipfile
 
 OUT = os.environ.get("ENGKIT_OUT", "/tmp/eng")
 TEXT_DIR = os.path.join(OUT, "text")
+REC_DIR = os.path.join(OUT, "records")   # structured records (rows, drawing objects) for the graph builder
+MAX_ROWS = 20000
 DEADLINE_SEC = float(os.environ.get("ENGKIT_DEADLINE", "420"))
 SKIP_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv", "site-packages"}
 TEXT_EXT = {".txt", ".md", ".csv", ".tsv", ".json", ".xml", ".eml", ".idf", ".yaml", ".yml",
@@ -47,10 +49,13 @@ TEXT_EXT = {".txt", ".md", ".csv", ".tsv", ".json", ".xml", ".eml", ".idf", ".ya
 # Status flags from text must be SELF-referential: a document that says it supersedes another is the
 # current one, not a superseded one. Only the title area (first ~1,500 characters) is read for flags.
 SELF_STATUS = [
+    # a marker about the document itself ("SUPERSEDED BY REVISION 3", "SUPERSEDED - replaced by ..."); a bare
+    # "Superseded <name>" at the start of a line is a reference to another document (a transmittal's status column,
+    # a wage determination's "Superseded General Decision Number") and is not counted
     ("SUPERSEDED", r"\(\s*superseded\s*\)|\bsuperseded\s+by\b|\b(?:has|have)\s+been\s+superseded\b"
-                   r"|\bis\s+superseded\b|^\s*superseded\b|-\s*superseded\b"),
+                   r"|\bis\s+superseded\b|^\s*superseded\s*[-–:]\s*\w|-\s*superseded\b"),
     ("CANCELLED", r"\(\s*cancell?ed\s*\)|\b(?:has|have)\s+been\s+(?:cancell?ed|rescinded)\b|\bis\s+cancell?ed\b"
-                  r"|^\s*cancell?ed\b|-\s*cancell?ed\b"),
+                  r"|^\s*cancell?ed\s*[-–:]\s*\w|-\s*cancell?ed\b"),
     ("WITHDRAWN", r"\(\s*withdrawn\s*\)|\b(?:has|have)\s+been\s+withdrawn\b|\bis\s+withdrawn\b"),
     ("NOT-BASIS-OF-DESIGN", r"not\s+the\s+basis\s+of\s+design"),
     ("DRAFT", r"\(\s*draft\s*\)|^\s*draft\b|not\s+for\s+construction"),
@@ -220,6 +225,70 @@ def extract(path, ext):
   return [], info
 
 
+# ---------------------------------------------------------------- structured records (harness v3, Stage A3)
+def _cell(v):
+  if v is None:
+    return ""
+  if isinstance(v, float) and v.is_integer():
+    return int(v)
+  return v if isinstance(v, (int, float)) else norm(str(v)).strip()
+
+
+def records(path, ext):
+  """Rows of sheets / CSV files and objects of drawings, as JSON-able data. None for other types."""
+  if ext in (".xlsx", ".xlsm"):
+    import openpyxl
+    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    tables = []
+    for ws in wb.worksheets:
+      rows = []
+      for i, row in enumerate(ws.iter_rows(values_only=True), 1):
+        if any(v is not None and str(v).strip() for v in row):
+          rows.append([i] + [_cell(v) for v in row])
+          if len(rows) >= MAX_ROWS:
+            break
+      tables.append({"sheet": ws.title, "rows": rows})
+    return {"kind": "tables", "tables": tables}
+  if ext in (".csv", ".tsv"):
+    with open(path, newline="", encoding="utf8", errors="replace") as f:
+      rows = [[i] + [norm(c).strip() for c in r] for i, r in enumerate(csv.reader(f, delimiter="\t" if ext == ".tsv" else ","), 1)
+              if any(c.strip() for c in r)][:MAX_ROWS]
+    return {"kind": "tables", "tables": [{"sheet": "", "rows": rows}]}
+  if ext == ".dxf":
+    import ezdxf
+    doc = ezdxf.readfile(path)
+    units = {0: "unitless", 1: "inches", 2: "feet", 4: "mm", 5: "cm", 6: "m"}.get(doc.header.get("$INSUNITS", 0), "?")
+    objs = []
+    for e in doc.modelspace():
+      t, lay = e.dxftype(), e.dxf.layer
+      o = {"type": t, "layer": lay}
+      try:
+        if t in ("TEXT", "MTEXT"):
+          o.update(text=norm(e.dxf.text if t == "TEXT" else e.plain_text()).replace("\n", " / "),
+                   x=round(e.dxf.insert[0], 3), y=round(e.dxf.insert[1], 3))
+        elif t == "LINE":
+          o.update(points=[[round(e.dxf.start[0], 3), round(e.dxf.start[1], 3)], [round(e.dxf.end[0], 3), round(e.dxf.end[1], 3)]])
+        elif t in ("LWPOLYLINE", "POLYLINE"):
+          pts = [tuple(p[:2]) for p in (e.get_points() if t == "LWPOLYLINE" else [v.dxf.location for v in e.vertices])]
+          o.update(points=[[round(x, 3), round(y, 3)] for x, y in pts], closed=bool(getattr(e, "closed", False)))
+        elif t == "CIRCLE":
+          o.update(x=round(e.dxf.center[0], 3), y=round(e.dxf.center[1], 3), r=round(e.dxf.radius, 4))
+        elif t == "POINT":
+          o.update(x=round(e.dxf.location[0], 3), y=round(e.dxf.location[1], 3))
+        elif t == "INSERT":
+          o.update(block=e.dxf.name, x=round(e.dxf.insert[0], 3), y=round(e.dxf.insert[1], 3),
+                   attribs={a.dxf.tag: norm(a.dxf.text) for a in getattr(e, "attribs", [])})
+        else:
+          continue
+      except Exception:
+        continue
+      objs.append(o)
+      if len(objs) >= MAX_ROWS:
+        break
+    return {"kind": "drawing", "units": units, "objects": objs}
+  return None
+
+
 # ---------------------------------------------------------------- build
 def build(root):
   t0 = time.time()
@@ -253,6 +322,16 @@ def build(root):
       except Exception as e:
         pages, info = [f"(extraction failed: {e})"], {}
       rec.update(info)
+      try:
+        r = records(p, ext)
+        if r:
+          os.makedirs(REC_DIR, exist_ok=True)
+          rf = os.path.join(REC_DIR, safe_name(rel)[:-4] + ".json")
+          with open(rf, "w") as f:
+            json.dump(r, f)
+          rec["records_file"] = rf
+      except Exception as e:
+        rec["records_error"] = str(e)[:200]
       if pages:
         tf = os.path.join(TEXT_DIR, safe_name(rel))
         with open(tf, "w", encoding="utf8") as f:
