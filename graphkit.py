@@ -324,23 +324,38 @@ def build_spec(g, text, files_dir=None, names=None):
 
 
 def columns_of(para):
-  """Backticked column names in a paragraph. Backticks inside parentheses are allowed values of the column before;
-  backticks after a bare "for" ("`parameter`, `value` for `a`, `b`") are required rows, not columns."""
+  """Backticked column names in a paragraph. Backticks inside parentheses are allowed values of the column before, but
+  only when the parenthesis lists nothing else (at most one qualifying word, e.g. "(OSHA `A`/`B`/`C`)"); a parenthesis
+  with free text ("(structure ids, or `START` / `END`)", "(`Y` on exactly one row per item)") describes, it does not
+  restrict. Backticks after a bare "for" ("`parameter`, `value` for `a`, `b`") are required rows, not columns."""
   cols, values, rows, depth, last, after_for = [], {}, [], 0, None, False
+  pend, free, pos = [], [], 0
   for m in re.finditer(r"`([^`\n]{1,60})`|(\()|(\))|\b(for)\b", para):
+    if depth:
+      free.append(para[pos:m.start()])
+    pos = m.end()
     if m.group(2):
       depth += 1
+      if depth == 1:
+        pend, free = [], []
     elif m.group(3):
       depth = max(0, depth - 1)
+      if depth == 0 and last and pend:
+        words = [w for w in re.findall(r"[A-Za-z]{2,}", " ".join(free)) if w.lower() not in ("or", "and")]
+        if len(words) <= 1:
+          values.setdefault(last, []).extend(pend)
+        pend = []
     elif m.group(4):
-      if not depth and cols:
+      if depth:
+        free.append("for")
+      elif cols:
         after_for = True
     else:
       c = m.group(1)
       if FILE_RE.fullmatch("`" + c + "`") or c.startswith("/"):
         continue
       if depth and last:
-        values.setdefault(last, []).append(c)
+        pend.append(c)
       elif not depth and after_for:
         rows.append(c)
       elif not depth:

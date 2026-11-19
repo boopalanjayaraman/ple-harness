@@ -68,15 +68,16 @@ PRINCIPLES = """How you work in this harness:
 as clauses and requirements (each with a level: L1 the project's own governing documents, L2 code sections the \
 project adopts, L3 codes the project cites, L4 other codes), the project data (table rows, drawing objects with \
 coordinates), formula clauses (methods), entity types (things the rules are about) and the results of earlier work. \
-graph_query(key) returns a node and its neighbours as one-line index entries with ids; get(id) returns the full \
-content of one node. You have no file tools and do not need any.
+You have no file tools and do not need any.
 - Superseded or inactive documents are marked in the graph; never apply them.
 - Ids you see (R..., C..., W..., T..., M..., E..., X...) are stable; cite them in your answers."""
 
 PLANNER_SYS = PRINCIPLES + """
 
-You are the planning engineer. Read the task and its specification, look up what you need in the graph, and \
-reply with a plan that another engineer will carry out task by task. Each task gets a fresh context: only its goal, \
+You are the planning engineer. Plan from what is in front of you: the task, its specification, the project \
+overview (every document, data table and drawing in the task graph) and the constraint families of the governing \
+documents. You do not research the documents; the engineers who carry out the tasks do, with graph tools. Reply \
+with a plan that another engineer will carry out task by task. Each task gets a fresh context: only its goal, \
 the graph index for its entities, and the results of the tasks it depends on. So each task must be self-contained \
 and name the entities (in plain words) whose rules and data it needs.
 
@@ -93,8 +94,7 @@ task works on; depends_on lists earlier task ids whose results it uses.
 - Every deliverable part and every item of the specification must be covered by some task.
 - A part marked "written by the harness" (the requirement register) is not a task for anyone: the harness writes it \
 from the requirements each task answers for.
-- Name entities in plain engineering words (what the task designs, checks or prices); graph_query shows what the \
-graph holds for a word."""
+- Name entities in plain engineering words (what the task designs, checks or prices)."""
 
 CHECKLIST_SYS = PRINCIPLES + """
 
@@ -118,12 +118,14 @@ work than one engineer can carry out in one sitting (it should be split), with t
 WORKER_SYS = PRINCIPLES + """
 
 You are the engineer carrying out ONE task of a plan. Work only on this task.
+- graph_query(key) returns a node and its neighbours as one-line index entries with ids; get(id) returns the full \
+content of one node (long ones in pages). Ask for one thing at a time; each result shows at most about 2k tokens.
 - Look up rules and data with graph_query and get; compute with run_python. Code runs in an empty work folder; it \
 reads task data only through the `gapi` module there: gapi.get(id) -> dict of a node, gapi.rows(table_id) -> list of \
 row dicts, gapi.copy_document(doc_id, dest) copies a source document (for example a template workbook) to dest. Do \
 not open, list or search the task's folders from code.
 - Save every calculation as a script in the work folder and re-run it rather than retyping numbers. Write \
-deliverables only to the output paths of the specification.
+deliverables only to the output folder named in your task (absolute path; `output/` in the work folder points to it).
 - The requirements listed under "Requirements you answer for" were assigned to this task by the harness. For each \
 one, call answer with its outcome: applied (with the value you used and what it applies to), not_applicable (with \
 the reason), or noted (informational). You may also answer for any other requirement you apply.
@@ -167,7 +169,6 @@ T_FINISH = fn("finish", "End this task with its results and a short report.",
                   "where": {"type": "string"}}, "required": ["name", "value"]}},
                "report": {"type": "string"}},
               ["report"])
-PLAN_TOOLS = [T_QUERY, T_GET]
 TASK_TOOLS = [T_QUERY, T_GET, T_RUN, T_ANSWER, T_FINISH]
 
 
@@ -248,6 +249,11 @@ async def stage_a(run):
   for i in range(0, len(payload), 9_000_000):
     await s.write_file(f"{WORK}/.gapi.json.gz", payload[i:i + 9_000_000], append=i > 0)
   await s.write_file(f"{WORK}/gapi.py", GAPI)
+  absd = [d["path"] for d in run.spec["deliverables"] if d["path"].startswith("/")]
+  run.outdir = os.path.dirname(absd[0]) if absd else os.path.join(s.workdir, "output")
+  r = await s.exec(f"mkdir -p {json.dumps(run.outdir)} && ln -sfn {json.dumps(run.outdir)} {WORK}/output && ls -ld {WORK}/output",
+                   timeout_sec=30)
+  await run.log(f"stage A: deliverables go to {run.outdir} (work folder link: {r.get('output', '').strip()[-120:]})")
 
 
 GAPI = '''"""Task data for your code (written by the harness). Do not open the task's folders directly."""
@@ -542,6 +548,16 @@ async def run_tool(run, task, call):
 
 
 # ---------------------------------------------------------------- model loop with context memory
+RESULT_LIMIT = 8000   # characters (~2k tokens) one tool result keeps in the conversation
+
+
+def limit_result(text):
+  if len(text) <= RESULT_LIMIT:
+    return text
+  return (text[:RESULT_LIMIT] + f"\n[... {len(text) - RESULT_LIMIT:,} more characters not shown: ask for less at a time "
+          "(a narrower key, get(id, start) for table rows, or print less from code)]")
+
+
 def compact(run, messages):
   """Context memory. Reasoning text of earlier model replies is dropped (the thought signatures of tool calls stay in
   the calls). Tool results stay in full while the call fits its budget; when it does not, the oldest results become
@@ -557,9 +573,10 @@ def compact(run, messages):
   while first_of_last > 0 and messages[first_of_last - 1]["role"] == "tool":
     first_of_last -= 1
   budget = int(CALL_CAP_TOKENS * 0.85)
+  calib = getattr(run, "calib", 1.0)          # real prompt tokens per estimated token, from the last reply
 
   def size():
-    return sum(tok(json.dumps({k: v for k, v in m.items() if not k.startswith("_")})) for m in messages)
+    return calib * sum(tok(json.dumps({k: v for k, v in m.items() if not k.startswith("_")})) for m in messages)
 
   for i, m in enumerate(messages):
     if size() <= budget:
@@ -571,13 +588,30 @@ def compact(run, messages):
       head = m["content"].strip().splitlines()[0][:160] if m["content"].strip() else ""
       m["content"] = f"[{mid}: {len(m['content'])} chars, stored; get('{mid}') for the full text] {head}"
       m["_stub"] = True
+  for i, m in enumerate(messages):        # still over: the newest batch too, oldest first, keeping its last result
+    if size() <= budget:
+      break
+    if m["role"] == "tool" and first_of_last <= i < last_tool and not m.get("_stub") and len(m["content"]) > 300:
+      mid = f"M{run.n_mem + 1}"
+      run.n_mem += 1
+      run.memory[mid] = m["content"]
+      head = m["content"].strip().splitlines()[0][:160] if m["content"].strip() else ""
+      m["content"] = f"[{mid}: {len(m['content'])} chars, stored; get('{mid}') for the full text] {head}"
+      m["_stub"] = True
   for i, m in enumerate(messages):
     if size() <= budget:
       return
     if STUB_ARGS and m["role"] == "assistant" and i < first_of_last - 1:
+      txt = m.get("content")
+      if isinstance(txt, str) and len(txt) > 600 and not m.get("_stub_text"):
+        mid = f"M{run.n_mem + 1}"
+        run.n_mem += 1
+        run.memory[mid] = txt
+        m["content"] = f"[{mid}: earlier reply text, stored] {txt[:200]}"
+        m["_stub_text"] = True
       for c in m.get("tool_calls") or []:
         a = c["function"].get("arguments", "")
-        if len(a) > 1500 and not c.get("_stub"):
+        if len(a) > 600 and not c.get("_stub"):
           mid = f"M{run.n_mem + 1}"
           run.n_mem += 1
           run.memory[mid] = a
@@ -599,8 +633,9 @@ async def loop(run, messages, tools, until, task=None, label=""):
     out = sendable(messages)
     size = sum(tok(json.dumps(m)) for m in out)
     run.calls.append({"label": label, "tokens_est": size, "messages": len(out)})
-    if size > CALL_CAP_TOKENS:
-      await run.log(f"{label}: call of ~{size:,} tokens exceeds the cap {CALL_CAP_TOKENS:,}")
+    if size * getattr(run, "calib", 1.0) > CALL_CAP_TOKENS:
+      await run.log(f"{label}: call of ~{int(size * getattr(run, 'calib', 1.0)):,} tokens (calibrated) exceeds the cap "
+                    f"{CALL_CAP_TOKENS:,}")
       for m in messages[:-1]:
         if m["role"] == "tool" and len(m["content"]) > 600:
           m["content"] = m["content"][:600] + " [...]"
@@ -638,6 +673,8 @@ async def loop(run, messages, tools, until, task=None, label=""):
       await run.s.usage(h.MODEL, reply.usage.prompt_tokens, reply.usage.completion_tokens,
                         getattr(det, "cached_tokens", 0) or 0)
       run.calls[-1]["prompt_tokens"] = reply.usage.prompt_tokens
+      if size and reply.usage.prompt_tokens:
+        run.calib = max(0.3, min(1.5, reply.usage.prompt_tokens / size))
     run.calls[-1]["seconds"] = round(time.time() - t0, 1)
     await run.log(f"{label}: call {calls} answered in {time.time() - t0:.0f} s; ~{size:,} tokens sent"
                   + (f", {reply.usage.prompt_tokens:,} prompt tokens" if reply.usage else ""))
@@ -664,7 +701,7 @@ async def loop(run, messages, tools, until, task=None, label=""):
       await run.log(f"{label} {c['function']['name']} {c['function'].get('arguments', '')[:160]}")
       text, fin = await run_tool(run, task, c)
       done = done or fin
-      messages.append({"role": "tool", "tool_call_id": c["id"], "content": h.clip(text)})
+      messages.append({"role": "tool", "tool_call_id": c["id"], "content": limit_result(text)})
     if done:
       return task.get("report", "")
 
@@ -770,10 +807,10 @@ async def stage_b(run, until):
   base = f"## Task\n{task}\n\n{spec_text(run.spec, full=True)}"
   review = f"{base}\n\n{constraint_families(run)}"
   planner = PLANNER_SYS.replace("MAX_TASKS", str(MAX_TASKS))
-  plan_in = f"{base}\n\n{project_overview(run)}"
+  plan_in = f"{base}\n\n{project_overview(run)}\n\n{constraint_families(run)}"
   msgs = conv(planner, plan_in)
   await diag(run, "B-planner-prompt.md", planner + "\n\n---\n\n" + plan_in)
-  plan = json_block(await loop(run, msgs, PLAN_TOOLS, until, label="planner"))
+  plan = json_block(await loop(run, msgs, None, until, label="planner"))
   await diag(run, "B-checklist-prompt.md", CHECKLIST_SYS + "\n\n---\n\n" + review)
   check = json_block(await loop(run, conv(CHECKLIST_SYS, review), None, until, label="checklist"))
   need = {k.get("id"): k.get("need", "") for k in check.get("checklist") or []}
@@ -789,7 +826,7 @@ async def stage_b(run, until):
       break
     msgs.append({"role": "user", "content": "A reviewer and the harness's coverage check found these gaps in your plan:\n"
                  + "\n".join(f"- {g}" for g in gaps) + "\nReply with the complete revised plan in the same JSON form."})
-    plan = json_block(await loop(run, msgs, PLAN_TOOLS, until, label="planner")) or plan
+    plan = json_block(await loop(run, msgs, None, until, label="planner")) or plan
   tasks = [t for t in (plan.get("tasks") or []) if isinstance(t, dict)][:MAX_TASKS]
   if not tasks:
     tasks = [{"id": "T1", "goal": "Produce every deliverable of the task completely.", "deliverable_parts":
@@ -835,7 +872,8 @@ def task_prompt(run, tasks, t, ents):
   reports = [f"{x['id']}: {x.get('report', '')[:700]}" for x in tasks if x["id"] in deps and x.get("report")]
   obl = [req_line(run, r) for r in run.obligations[t["id"]]]
   plan = "\n".join(f"{'>>' if x is t else '  '} {x['id']} {x.get('goal', '')[:160]}" for x in tasks)
-  L = [f"## Your task {t['id']}", f"Goal: {t.get('goal', '')}", f"Deliverable parts: {', '.join(t.get('deliverable_parts') or [])}",
+  L = [f"## Your task {t['id']}", f"Output folder for deliverables: {getattr(run, 'outdir', '')} "
+       f"(write them there; `output/` in your work folder is a link to it)", f"Goal: {t.get('goal', '')}", f"Deliverable parts: {', '.join(t.get('deliverable_parts') or [])}",
        f"Items: {', '.join(t.get('items') or []) or '(all, as the goal says)'}", f"Method: {t.get('method', '')}",
        f"Done when: {t.get('done_when', '')}", "", "## The plan", plan, "",
        "## The task as given (its deliverable formats are binding: exact sheet and column names, value codes, formats)",
@@ -864,14 +902,15 @@ async def run_task(run, tasks, t, until, ents):
 CHECKER = r'''
 import json, os, sys, zipfile, csv
 spec = json.load(open(sys.argv[1])); root = sys.argv[2]
-def find(name):
+EXTRACT = "/tmp/eng/zipcheck"        # members of zip deliverables are checked here (and the register written here)
+def find(name, base=None):
   hits = []
-  for d, _, fs in os.walk(root):
+  for d, _, fs in os.walk(base or root):
     if "/." in d: continue
     for f in fs:
       if f.lower() == name.lower(): hits.append(os.path.join(d, f))
   return sorted(hits, key=lambda p: ("output" not in p, len(p)))
-out = {"deliverables": {}, "parts": {}}
+out = {"deliverables": {}, "parts": {}, "in_zip": {}}
 def outside(hdr, rows, allowed):
   """Values of columns whose allowed values the instruction lists, that are not among them (formulas skipped)."""
   res = {}
@@ -883,16 +922,28 @@ def outside(hdr, rows, allowed):
     if bad: res[col] = {"allowed": vals, "found": bad[:8]}
   return res
 zips = {}
-for d in spec["deliverables"]:
+import shutil
+shutil.rmtree(EXTRACT, ignore_errors=True)
+for k, d in enumerate([d for d in spec["deliverables"] if d["name"].lower().endswith(".zip")]):
   hit = find(d["name"])
   out["deliverables"][d["name"]] = hit[0] if hit else None
-  if hit and hit[0].endswith(".zip"):
-    try: zips[d["name"]] = zipfile.ZipFile(hit[0]).namelist()
+  if hit:
+    try:
+      with zipfile.ZipFile(hit[0]) as z:
+        zips[d["name"]] = z.namelist(); z.extractall(os.path.join(EXTRACT, str(k)))
     except Exception as e: zips[d["name"]] = str(e)
+for d in spec["deliverables"]:
+  if d["name"].lower().endswith(".zip"): continue
+  hit = find(d["name"])
+  if not hit and os.path.isdir(EXTRACT):
+    hit = find(d["name"], EXTRACT)
+    if hit: out["in_zip"][d["name"]] = hit[0]
+  out["deliverables"][d["name"]] = hit[0] if hit else None
 out["zip_contents"] = zips
 for p in spec["parts"]:
   owner = p["owner"].split(" (")[0]
-  path = out["deliverables"].get(owner) or (find(owner)[0] if owner and find(owner) else None)
+  path = out["deliverables"].get(owner) or (find(owner)[0] if owner and find(owner) else None) \
+         or ((find(owner, EXTRACT) or [None])[0] if owner and os.path.isdir(EXTRACT) else None)
   r = {"file": path, "found": False, "missing_columns": p["columns"]}
   try:
     if path and path.endswith((".xlsx", ".xlsm")):
@@ -987,8 +1038,30 @@ def register_part(sp):
   return None
 
 
+RECOVER = r'''
+import json, os, shutil, sys
+names, work, out, root = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
+def found(n, base):
+  for d, _, fs in os.walk(base):
+    if "/." in d: continue
+    for f in fs:
+      if f.lower() == n.lower(): return os.path.join(d, f)
+for n in names:
+  if found(n, root): continue
+  hit = found(n, work) if os.path.isdir(work) else None
+  if hit and not os.path.realpath(hit).startswith(os.path.realpath(out)):
+    os.makedirs(out, exist_ok=True); shutil.copy(hit, os.path.join(out, n)); print("recovered", n, "from", hit)
+'''
+
+
 async def stage_d(run, tasks, until, fix=True):
   s = run.s
+  await s.write_file(f"{ENG}/recover.py", RECOVER)
+  names = [d["name"] for d in run.spec["deliverables"]]
+  r = await s.exec(f"python3 {ENG}/recover.py {json.dumps(json.dumps(names))} {WORK} {json.dumps(getattr(run, 'outdir', s.workdir))} "
+                   f"{json.dumps(s.workdir)}", timeout_sec=120)
+  if r.get("output", "").strip():
+    await run.log(f"stage D: deliverables written outside the output folder were moved: {r['output'].strip()[:400]}")
   await s.write_file(f"{ENG}/checker.py", CHECKER)
   await s.write_file(f"{ENG}/spec.json", json.dumps(run.spec))
   r = await s.exec(f"python3 {ENG}/checker.py {ENG}/spec.json {json.dumps(s.workdir)}", timeout_sec=120)
@@ -1073,5 +1146,7 @@ async def solve(session):
   await diag(run, "D-calls.json", json.dumps({"calls": run.calls, "audit": run.audit, "answers": run.answers,
                                                "obligations": run.obligations, "checks": found}, indent=1))
   last = tasks[-1].get("report", "") if tasks else ""
-  files = "\n".join(f"- {k}: {v}" for k, v in found.get("deliverables", {}).items())
+  inz = found.get("in_zip", {})
+  zipn = next((k for k in found.get("deliverables", {}) if k.lower().endswith(".zip")), "the zip")
+  files = "\n".join(f"- {k}: " + (f"inside {zipn}" if k in inz else str(v)) for k, v in found.get("deliverables", {}).items())
   return f"{last}\n\nDeliverables:\n{files}".strip()
