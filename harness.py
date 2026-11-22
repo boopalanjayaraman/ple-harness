@@ -481,6 +481,9 @@ async def solve(session):
   if HARNESS == "v3":
     import v3  # pylint: disable=import-outside-toplevel
     return await v3.solve(session)
+  if HARNESS == "v4":
+    from v4 import pipeline  # pylint: disable=import-outside-toplevel
+    return await pipeline.solve(session)
 
   task = session.instruction
   plan = await agent(
