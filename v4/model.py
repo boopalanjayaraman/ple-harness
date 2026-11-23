@@ -63,6 +63,7 @@ class ModelClient:
   def __init__(self, session, log: Callable[[str], Awaitable[None]], cap: int = 30000, stall_sec: float = 600):
     self.s, self.log, self.cap, self.stall = session, log, cap, stall_sec
     self.memory: dict[str, str] = {}
+    self._ids: dict[str, str] = {}
     self.calib = 1.0
     self.calls: list[dict] = []
 
@@ -73,12 +74,13 @@ class ModelClient:
 
   async def run(self, system: str, prompt: str, tools: list | None,
                 on_tool: Callable[[str, dict], Awaitable[tuple[str, bool]]] | None,
-                label: str, until: float, max_calls: int = 0) -> str:
-    """Tool loop. on_tool(name, args) returns (result text, done). Returns the final text, or '' if stopped."""
+                label: str, until: float, max_calls: int = 0, cap: int = 0) -> str:
+    """Tool loop. on_tool(name, args) returns (result text, done). Returns the final text, or '' if stopped.
+    cap: this loop's per-call token cap (default: the client's)."""
     messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
     calls, after_wrap, nudges, waits = 0, 0, 0, iter(h.RETRY_WAITS)
     while True:
-      self._compact(messages)
+      self._compact(messages, cap or self.cap)
       out = self._sendable(messages)
       est = sum(tok(json.dumps(m)) for m in out)
       left = self.s.time_left()
@@ -139,17 +141,18 @@ class ModelClient:
             raise TypeError("not an object")
           c["function"]["arguments"] = json.dumps(args, allow_nan=False)
           await self.log(f"{label} {name} {c['function']['arguments'][:160]}")
-          if name == "get" and str(args.get("id", "")) in self.memory:
+          refetch = name == "get" and str(args.get("id", "")) in self.memory
+          if refetch:
             text, fin = self.memory[str(args["id"])], False
           else:
             text, fin = await on_tool(name, args)
         except (TypeError, ValueError) as exc:
           c["function"]["arguments"] = "{}"
-          text, fin = f"error: the arguments are not a JSON object ({exc}); send the call again", False
+          text, fin, refetch = f"error: the arguments are not a JSON object ({exc}); send the call again", False, False
         except Exception as exc:  # pylint: disable=broad-exception-caught
-          text, fin = f"error: {type(exc).__name__}: {exc}", False
+          text, fin, refetch = f"error: {type(exc).__name__}: {exc}", False, False
         done = done or fin
-        messages.append({"role": "tool", "tool_call_id": c["id"], "content": self._limit(text)})
+        messages.append({"role": "tool", "tool_call_id": c["id"], "content": self._limit(text), "_refetched": refetch})
       if done:
         return "(finished)"
 
@@ -172,32 +175,41 @@ class ModelClient:
     return out
 
   def _store(self, text: str) -> str:
-    mid = f"M{len(self.memory) + 1}"
-    self.memory[mid] = text
+    """One id per distinct text: storing the same text again returns its existing id."""
+    mid = self._ids.get(text)
+    if mid is None:
+      mid = self._ids[text] = f"M{len(self.memory) + 1}"
+      self.memory[mid] = text
     return mid
 
-  def _compact(self, messages: list[dict]) -> None:
+  def _compact(self, messages: list[dict], cap: int) -> None:
     """Drop reasoning text of earlier replies (tool-call signatures stay); while the call is over budget, stub tool
-    results oldest first (the newest one is kept), then long earlier arguments and long earlier reply text."""
+    results oldest first (the newest one is kept), then long earlier arguments and long earlier reply text, and only
+    last the results the model fetched back from memory (stubbing those again makes it fetch them again)."""
     last_asst = max((i for i, m in enumerate(messages) if m["role"] == "assistant"), default=-1)
     for i, m in enumerate(messages):
       if m["role"] == "assistant" and i != last_asst:
         for k in ("reasoning_content", "thinking_blocks", "reasoning"):
           m.pop(k, None)
-    budget = int(self.cap * 0.85)
+    budget = int(cap * 0.85)
     last_tool = max((i for i, m in enumerate(messages) if m["role"] == "tool"), default=-1)
 
     def size() -> float:
       return self.calib * sum(tok(json.dumps({k: v for k, v in m.items() if not k.startswith("_")})) for m in messages)
 
+    def stub(m: dict) -> None:
+      if m.get("_stub") or len(m["content"]) <= 300:
+        return
+      mid = self._store(m["content"])
+      head = m["content"].strip().splitlines()[0][:160] if m["content"].strip() else ""
+      m["content"] = f"[{mid}: {len(m['content'])} chars, stored; get('{mid}') for the full text] {head}"
+      m["_stub"] = True
+
     for i, m in enumerate(messages):
       if size() <= budget:
         return
-      if m["role"] == "tool" and i < last_tool and not m.get("_stub") and len(m["content"]) > 300:
-        mid = self._store(m["content"])
-        head = m["content"].strip().splitlines()[0][:160] if m["content"].strip() else ""
-        m["content"] = f"[{mid}: {len(m['content'])} chars, stored; get('{mid}') for the full text] {head}"
-        m["_stub"] = True
+      if m["role"] == "tool" and i < last_tool and not m.get("_refetched"):
+        stub(m)
     for i, m in enumerate(messages):
       if size() <= budget:
         return
@@ -211,3 +223,8 @@ class ModelClient:
           if len(a) > 600 and not c.get("_stub"):
             c["function"]["arguments"] = json.dumps({"stored_as": self._store(a)})
             c["_stub"] = True
+    for i, m in enumerate(messages):
+      if size() <= budget:
+        return
+      if m["role"] == "tool" and i < last_tool:
+        stub(m)

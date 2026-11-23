@@ -36,7 +36,7 @@ TOOLS = [
          "Returns one-line index entries with ids.",
          {"query": {"type": "string"}, "kind": {"type": "string", "description": "rule | data | drawing | design | all"}},
          ["query"]),
-    tool("get", "Full content of one id: a rule (R...), a requirement (REQ-...), a table (T..., page with start), a "
+    tool("get", "Full content of one id: a rule (R...) or requirement (REQ-...) not already listed in your package, a table (T..., page with start), a "
          "drawing (G.. or G..:LAYER), a document (D...), the design of a part ('design:<part>'), or a stored "
          "earlier result (M...).", {"id": {"type": "string"}, "start": {"type": "integer"}}, ["id"]),
     tool("run_python", "Run Python 3 in the work folder (115 s). Data only via the kb module: kb.table(id), "
@@ -108,7 +108,8 @@ class WorkStage(Stage):
       return f"error: no tool {name}", False
 
     system = self.ctx.guideline("worker")
-    await self.ctx.model.run(system, prompt, TOOLS, on_tool, f"{self.name} {pk.id}", until, max_calls)
+    await self.ctx.model.run(system, prompt, TOOLS, on_tool, f"{self.name} {pk.id}", until, max_calls,
+                             cap=int(os.environ.get("V4_WORK_CAP_TOKENS", "60000")))
     return pk.report
 
   # ------------------------------------------------------------ the package's starting context
@@ -142,15 +143,30 @@ class WorkStage(Stage):
     deps = [p for p in plan.packages if p.id in pk.depends_on and p.report]
     if deps:
       L += ["", "## Reports of the packages you build on"] + [f"- {p.id}: {p.report[:600]}" for p in deps]
-    L += ["", f"## Requirements you answer for ({len(self.ledger.open_for(pk.id))})"]
-    for e in self.ledger.open_for(pk.id)[:150]:
-      r = self.kb.rules[e.rule_id]
-      L.append(f"- {e.id} [{r.level}; {os.path.basename(self.kb.documents[r.doc_id].path)} {r.clause}] "
-               f"{r.statement[:160]} (items {', '.join(e.items)})")
+    own = self.ledger.open_for(pk.id)
+    L += ["", f"## Requirements you answer for ({len(own)}), in full (no need to get them)"]
+    for e in own:
+      L += self.requirement(e)
     topics = " ".join(pk.topics + [pk.goal])
     L += ["", "## Index: rules on your topics (more with find)"] + (self.ctx.retriever.rules_for(topics, 30) or ["(none)"])
     L += ["", "## Index: data and drawings on your topics"] + (self.ctx.retriever.data_for(topics, 25) or ["(none)"])
     return "\n".join(L)
+
+  def requirement(self, e) -> list[str]:
+    """One requirement as the knowledge base holds it: the stage-2 rule in full, with its items."""
+    r = self.kb.rules[e.rule_id]
+    d = self.kb.documents[r.doc_id]
+    L = [f"- {e.id} (rule {r.id}; {r.level}; {r.kind}) "
+         f"{os.path.basename(d.path)} {r.clause}; items {', '.join(e.items)}",
+         f"    statement: {r.statement}"]
+    if r.quantity:
+      L.append(f"    limit: {r.quantity.comparator} {r.quantity.value} {r.quantity.unit}".replace("  ", " "))
+    if r.condition:
+      L.append(f"    when: {r.condition}")
+    if r.applies_to:
+      L.append(f"    applies to: {', '.join(r.applies_to)}")
+    L.append(f"    source quote (checked against the document): \"{r.quote}\"")
+    return L
 
   def write_rows(self, by: str, part: str, item: str, rows: list, mode: str) -> str:
     p = self.spec.part(part)

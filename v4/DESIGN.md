@@ -22,7 +22,8 @@ takes the same records in and gives the same record out.
 
 Infrastructure used by all stages:
 - `model.py` (`ModelClient`): every model call, with retries, stall resend, usage, and a context memory that keeps
-  each call under the token cap, calibrated to real prompt tokens.
+  each call under the token cap, calibrated to real prompt tokens. Each stored text keeps one id, and results the
+  model fetched back are stubbed only after everything else (stubbing them again only makes it fetch them again).
 - `workspace.py` (`Workspace`): the task container. It runs extraction and the model's code, which reaches data only
   through the `kb` module, never the task's folders.
 - `stages/base.py` (`Context`, `Stage`): the log (written as it goes in dev runs), saved records, time shares, and
@@ -134,6 +135,7 @@ default value, so older stages keep working.
 |---|---|
 | `HARNESS=v4` | selects this pipeline |
 | `CALL_CAP_TOKENS` | the per-call token cap (default 30000) |
+| `V4_WORK_CAP_TOKENS` | the per-call token cap inside work packages (default 60000): each package's requirements are in its prompt in full, and it needs room for its working results |
 | `STALL_SEC` | resend a call with no answer after this long (default 600) |
 | `V4_MAX_PACKAGES` | at most this many work packages (default 8) |
 | `V4_CALLS_PER_WEIGHT` | calls per unit of package weight (default 40) |

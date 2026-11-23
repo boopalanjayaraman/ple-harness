@@ -3,8 +3,10 @@ give against the document, and drop any rule whose quote is not found word for w
 
 You get the task the rules are for, and one document's passages, each with an id.
 
-Think first, briefly, in a section headed "Analysis": what does this task have to decide, design, calculate or
-price, and what in this document could constrain those decisions (directly, or through a value the work must use)?
+Think first, in a section headed "Analysis" of at most 5 lines: what does this task have to decide, design,
+calculate or price, and what in this document could constrain those decisions (directly, or through a value the work
+must use)? If the document states which documents are current, superseded or govern (a transmittal, a status table,
+an order of precedence), extract each such statement as a rule of kind "precedence".
 Then give the rules as JSON in a ```json block:
 {"rules": [{"block": "passage id", "clause": "section / paragraph / table number as printed",
             "quote": "the exact words of the requirement (one sentence or table row, copied exactly)",

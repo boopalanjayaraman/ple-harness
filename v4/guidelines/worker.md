@@ -11,7 +11,9 @@ How you work:
   kb.table(id) -> rows, kb.drawing(id, layer) -> objects with coordinates, kb.design(part) -> the current design.
   Save calculations as scripts and re-run them instead of retyping numbers.
 - Never use a superseded document; the knowledge base marks them.
-- The requirements listed under "Requirements you answer for" bind the items of your package. Answer each with
+- The requirements listed under "Requirements you answer for" bind the items of your package. They are given in full
+  (statement, limit, condition, and the source quote checked against the document); you do not need to get them.
+  Answer each with
   answer: outcome applied (statement in engineering words, the value used with its unit, the source documents that
   supply the values, including data documents), not_applicable (with the reason), or noted. Where a requirement is a
   limit on a value that is in the design store, add a check: {"part", "column", "op", "value", "where"} so the

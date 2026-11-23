@@ -29,7 +29,7 @@ from collections import defaultdict
 
 from . import retrieval
 from .model import ModelClient
-from .records import DesignStore, to_json
+from .records import DesignStore, KnowledgeBase, RequirementLedger, to_json
 from .stages.assemble import AssemblyStage
 from .stages.base import Context
 from .stages.check import CheckStage
@@ -44,6 +44,7 @@ TASK_TIME_SEC = float(os.environ.get("TASK_TIME_SEC", "21600"))
 MAX_PACKAGES = int(os.environ.get("V4_MAX_PACKAGES", "8"))
 CALLS_PER_WEIGHT = int(os.environ.get("V4_CALLS_PER_WEIGHT", "40"))
 FIX_ROUNDS = int(os.environ.get("V4_FIX_ROUNDS", "2"))
+MAX_CALLS_PER_PACKAGE = int(os.environ.get("V4_MAX_CALLS_PER_PACKAGE", "60"))
 STOP_AFTER = os.environ.get("V4_STOP_AFTER", "")        # dev only: "spec", "knowledge", "plan", or a package id
 # shares of the task's time, as "wrap up when this share is left"
 END_PREP, END_PLAN, END_WORK, END_FIX = 0.85, 0.78, 0.15, 0.05
@@ -70,7 +71,8 @@ class Pipeline:
     kb_pre = await self._templates(docs_json)
     spec = await SpecStage(ctx).run(s.instruction or "", kb_pre["headers"], ctx.until(END_PREP))
     await ctx.save("1-spec.json", to_json(spec))
-    if STOP_AFTER == "spec":
+    if STOP_AFTER == "spec":                       # stage tests still hand in a graded package
+      await AssemblyStage(ctx).run(spec, KnowledgeBase(), RequirementLedger(), DesignStore(), kb_pre["paths"])
       return "stopped after the specification (stage test)"
     task = (f"{spec.title}. Items: " + "; ".join(f"{i.id} {i.description}" for i in spec.items)
             + ". Deliverable parts: " + ", ".join(p.name for _, p in spec.parts())
@@ -79,6 +81,7 @@ class Pipeline:
     await ctx.save("2-knowledge.json", to_json(kb))
     await ctx.ws.publish_kb(kb)
     if STOP_AFTER == "knowledge":
+      await AssemblyStage(ctx).run(spec, kb, RequirementLedger(), DesignStore(), kb_pre["paths"])
       return "stopped after the knowledge base (stage test)"
 
     ls = LedgerStage(ctx)
@@ -95,6 +98,7 @@ class Pipeline:
     await ctx.save("3-ledger.json", to_json(ledger))
     await ctx.save("4-plan.json", to_json(plan))
     if STOP_AFTER == "plan":
+      await AssemblyStage(ctx).run(spec, kb, ledger, store, kb_pre["paths"])
       return "stopped after the plan (stage test)"
 
     work = WorkStage(ctx, spec, kb, ledger, store)
@@ -103,7 +107,7 @@ class Pipeline:
       end = ctx.until(END_WORK)
       rest = sum(x.weight for x in plan.packages[i:])
       p_until = end if left is None else left - (left - end) * p.weight / rest
-      await work.run(plan, p, p_until, int(CALLS_PER_WEIGHT * p.weight))
+      await work.run(plan, p, p_until, min(MAX_CALLS_PER_PACKAGE, int(CALLS_PER_WEIGHT * p.weight)))
       await ctx.save("5-design.json", to_json(store))
       if STOP_AFTER == p.id:
         break

@@ -35,15 +35,17 @@ from ..model import json_block
 from ..records import DataTable, Document, Drawing, KnowledgeBase, Quantity, Rule
 from .base import Stage
 
-CHUNK_TOKENS = 7000            # passages per model call
+CHUNK_TOKENS = 12000           # passages per model call
 DOC_TOKENS = 40000             # most passage tokens taken from one document
-TOTAL_TOKENS = 220000          # most passage tokens overall
-PARALLEL = 4                   # model calls at a time
+TOTAL_TOKENS = 400000          # most passage tokens overall
+PARALLEL = 8                   # model calls at a time
 SMALL_TABLE = 80               # tables up to this many rows are also offered as passages (data limits)
 KIND = {"H00": "superseded", "H01": "code", "H02": "project standard", "H03": "addendum", "H04": "RFI response",
         "H05": "approved submittal", "H06": "scope", "H07": "drawing", "H08": "data", "H09": "cost data",
         "H10": "correspondence", "H11": "template", "H12": "other"}
 GOVERNING = {"H02", "H03", "H04", "H05", "H06"}
+STATUS_DOCS = {"H03", "H04", "H06", "H10"}   # addenda, RFI responses, scope, correspondence (transmittals): every
+                                             # paragraph is a candidate, since status tables carry no "shall"
 DATA = {"H07", "H08", "H09"}
 
 
@@ -132,7 +134,8 @@ class KnowledgeStage(Stage):
         for m in rk.XREF.finditer(kb.texts[did]):
           cited.add(rk.ident(m.group(0)))
     out, total = {}, 0
-    order = sorted(kb.documents, key=lambda k: (0 if tiers[k] in GOVERNING else 1 if tiers[k] in DATA else 2, k))
+    order = sorted(kb.documents, key=lambda k: (0 if tiers[k] in GOVERNING or tiers[k] in STATUS_DOCS else
+                                                1 if tiers[k] == "H01" else 2 if tiers[k] in DATA else 3, k))
     for did in order:
       doc = kb.documents[did]
       t = tiers[did]
@@ -145,7 +148,7 @@ class KnowledgeStage(Stage):
       for sec in rk.sections_of(d, rk.strip_running(rk.read_pages(d))):
         for k, text in enumerate(rk.clause_blocks(sec["lines"])):
           sents = rk.split_sentences(text)
-          if not any(rk.classify_sentence(s)[0] for s in sents):
+          if t not in STATUS_DOCS and not any(rk.classify_sentence(s)[0] for s in sents):
             continue
           pid = f"{did}.{sec['number'] or 'p' + str(sec['page'])}.{k}"
           blocks.append((pid, f"[{sec['number'] or 'page ' + str(sec['page'])} {sec['title'][:60]}] {text}"))
