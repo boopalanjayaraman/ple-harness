@@ -14,7 +14,10 @@
 
 """Dev only: run the v4 pipeline on a small controlled task (instruction.md + filesystem/) and grade it.
 
-  python -m v4.minirun <task_dir> <out_dir> --image <task image> [--grader <grader_dir>]
+  python -m v4.minirun <task_dir> <out_dir> --image <task image> [--grader <grader_dir>] [--stop-after <stage>]
+
+--stop-after skips the later stages: spec | knowledge | plan | a package id (P1, ...). The run still builds the
+deliverables from what exists, and the grader grades what it can (rules and traps after knowledge).
 
 - starts a container from <task image> with the task's files at /filesystem (copied in);
 - runs the v4 pipeline with the real model (OPENAI_BASE_URL / OPENAI_API_KEY / MODEL_NAME from the environment,
@@ -88,7 +91,9 @@ def main():
       return v
     return default
 
-  image, grader = opt("--image"), opt("--grader")
+  image, grader, stop = opt("--image"), opt("--grader"), opt("--stop-after")
+  if stop:
+    os.environ["V4_STOP_AFTER"] = stop
   task_dir, out_dir = os.path.abspath(args[0]), os.path.abspath(args[1])
   os.makedirs(out_dir, exist_ok=True)
   os.environ.setdefault("HARNESS", "v4")

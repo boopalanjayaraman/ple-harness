@@ -152,6 +152,8 @@ class KnowledgeBase:
   drawings: dict[str, Drawing] = field(default_factory=dict)
   texts: dict[str, str] = field(default_factory=dict)          # doc id -> extracted text (for quote checks, lookup)
   rejected: list[dict] = field(default_factory=list)           # rules the model gave whose quote was not found
+  citations: list[dict] = field(default_factory=list)          # codes/standards the project's documents cite:
+  #   {"ref": "UFC 3-550-01", "sections": ["3-11.4.1"], "cited_by": ["D004"], "documents": ["D003"]}
 
 
 # ---------------------------------------------------------------- 3. RequirementLedger: which rules bind which item
@@ -264,7 +266,7 @@ def load_kb(d: dict) -> KnowledgeBase:
   return KnowledgeBase(documents={k: _mk(Document, v) for k, v in d.get("documents", {}).items()}, rules=rules,
                        tables={k: _mk(DataTable, v) for k, v in d.get("tables", {}).items()},
                        drawings={k: _mk(Drawing, v) for k, v in d.get("drawings", {}).items()},
-                       texts=d.get("texts", {}), rejected=d.get("rejected", []))
+                       texts=d.get("texts", {}), rejected=d.get("rejected", []), citations=d.get("citations", []))
 
 
 def load_plan(d: dict) -> Plan:

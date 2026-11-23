@@ -43,7 +43,7 @@ UNIT = (r"(?:ft|feet|foot|in\.?|inch(?:es)?|mm|cm|m|km|mi|%|percent|A|kA|V|kV|kV
 
 NUM_UNIT = re.compile(r"(?<![\w.])(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s?(" + UNIT + r")(?![A-Za-z])")
 
-SEC_TOKEN = re.compile(r"(?:appendix\s+([A-H])\b)|(?<![\w.])([A-Z]-\d{1,2}(?:\.\d{1,3}){0,4}|\d{1,2}(?:[-.]\d{1,3}){1,4})(?![\w.])"
+SEC_TOKEN = re.compile(r"(?:(?i:appendix)\s+([A-H])\b)|(?<![\w.])([A-Z]-\d{1,2}(?:\.\d{1,3}){0,4}|\d{1,2}(?:[-.]\d{1,3}){1,4})(?![\w.])"
                        r"(?!\s?" + UNIT + r"(?![A-Za-z]))")
 
 COMPARATOR = (r"\bnot (less|more) than\b|\bno (less|more|greater) than\b|\bat (least|most)\b|\bminimum\b|\bmaximum\b|"
@@ -114,6 +114,10 @@ CLAUSE_RE = re.compile(r"^\s*((?:[A-Z]-)?\d{1,2}(?:[-.]\d{1,3}){1,5}(?:\.[a-z])?
 NUM_ONLY_RE = re.compile(r"^\s*((?:[A-Z]-)?\d{1,2}(?:[-.]\d{1,3}){1,5}(?:\.[a-z])?)\.?\s*$")
 
 TOC_RE = re.compile(r"\.{5,}|(?:\. ){4,}")
+
+CITE_TAIL = re.compile(r"(?:[(,§]|\b(?:UFC|UFGS|UFS|EP|EM|CFR|NFPA|IEEE|ANSI|ASTM|ACI|AISC|ASCE|section|sections|"
+                       r"paragraph|paragraphs|para|table|appendix|and|or|to|see|per|of|in)\.?)\s*$", re.I)
+                                                    # a line ending like this continues on the next line
 
 INT_HEAD_RE = re.compile(r"^\s*(\d{1,2})\.?\s+([A-Z][A-Z0-9 ,/&()'-]{3,80})$")   # "4 SITE DISTRIBUTION"
 
@@ -233,6 +237,9 @@ def sections_of(doc, pages):
           cur["lines"].append("")
         continue
       m = CLAUSE_RE.match(s) or INT_HEAD_RE.match(s)
+      if m and (CITE_TAIL.search(next((x for x in reversed(cur["lines"]) if x.strip()), ""))
+                or re.fullmatch(r"\d-\d{3}-\d{2}", m.group(1).strip())):
+        m = None                       # "(UFC" + newline + "3-550-01 3-11.1.2 ...": a wrapped citation, not a heading
       if m and not re.match(r"^\d{1,2}[-.]\d{1,3}[-.]\d{2,4}\b.*\d{4}", s):
         secs.append(cur)
         cur = {"number": m.group(1).strip(), "title": m.group(2).strip()[:120], "page": pno, "lines": [m.group(2)]}

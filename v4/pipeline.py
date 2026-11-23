@@ -74,14 +74,14 @@ class Pipeline:
     if STOP_AFTER == "spec":                       # stage tests still hand in a graded package
       await AssemblyStage(ctx).run(spec, KnowledgeBase(), RequirementLedger(), DesignStore(), kb_pre["paths"])
       return "stopped after the specification (stage test)"
-    task = (f"{spec.title}. Items: " + "; ".join(f"{i.id} {i.description}" for i in spec.items)
-            + ". Deliverable parts: " + ", ".join(p.name for _, p in spec.parts())
-            + ". Asks: " + " | ".join(spec.asks[:12]) + ". Constraints: " + " | ".join(spec.constraints[:12]))
-    kb = await ks.run(docs_json, ctx.until(END_PREP), task[:6000])
+    task = (f"### The task instruction, word for word\n{s.instruction or ''}\n\n"
+            f"### The specification (what must be delivered, from the instruction)\n{to_json(spec)}")
+    kb = await ks.run(docs_json, ctx.until(END_PREP), task)
     await ctx.save("2-knowledge.json", to_json(kb))
     await ctx.ws.publish_kb(kb)
     if STOP_AFTER == "knowledge":
       await AssemblyStage(ctx).run(spec, kb, RequirementLedger(), DesignStore(), kb_pre["paths"])
+      await ctx.save("D-calls.json", __import__("json").dumps(ctx.model.calls, indent=1))
       return "stopped after the knowledge base (stage test)"
 
     ls = LedgerStage(ctx)

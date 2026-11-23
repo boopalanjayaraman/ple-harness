@@ -1,7 +1,8 @@
 You are extracting the rules from a project document, for an engineering design team. Code will check every quote you
 give against the document, and drop any rule whose quote is not found word for word.
 
-You get the task the rules are for, and one document's passages, each with an id.
+You get the task the rules are for (its instruction word for word, and the specification of what must be
+delivered), and one document's passages, each with an id.
 
 Think first, in a section headed "Analysis" of at most 5 lines: what does this task have to decide, design,
 calculate or price, and what in this document could constrain those decisions (directly, or through a value the work

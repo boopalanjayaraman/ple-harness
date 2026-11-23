@@ -117,7 +117,9 @@ class ModelClient:
                            getattr(det, "cached_tokens", 0) or 0)
         if pt and est:
           self.calib = max(0.3, min(1.5, pt / est))
-      self.calls.append({"label": label, "est": est, "prompt_tokens": pt, "seconds": round(time.time() - t0, 1)})
+      self.calls.append({"label": label, "est": est, "prompt_tokens": pt, "seconds": round(time.time() - t0, 1),
+                         "completion_tokens": getattr(reply.usage, "completion_tokens", 0) if reply.usage else 0,
+                         "finish_reason": reply.choices[0].finish_reason if reply.choices else ""})
       await self.log(f"{label}: call {calls} answered in {time.time() - t0:.0f} s; {pt or est:,} prompt tokens")
       msg = reply.choices[0].message
       turn = msg.model_dump(exclude_none=True)
