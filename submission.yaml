@@ -19,7 +19,7 @@ install: >-
   && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
 serve: /opt/harness/venv/bin/python {src}/serve.py
 env:
-  HARNESS: "v3"
+  HARNESS: "v5"
   CALL_CAP_TOKENS: "30000"
   MAX_TASKS: "8"
   MAX_CALLS_PER_TASK: "40"
