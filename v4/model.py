@@ -28,7 +28,7 @@ from typing import Any, Awaitable, Callable
 
 import openai
 
-import harness as h          # the client, model name, effort, retry helpers of the base harness
+from common import llm as h  # the client, model name, effort, retry helpers shared by every version
 
 RESULT_LIMIT = 8000          # characters one tool result keeps in the conversation (~2k tokens)
 

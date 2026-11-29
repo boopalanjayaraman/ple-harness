@@ -31,7 +31,7 @@ import os
 import re
 from collections import defaultdict
 
-import rulekit as rk
+from common import rulekit as rk
 
 from ..model import json_block
 from ..records import DataTable, Document, Drawing, KnowledgeBase, Quantity, Rule

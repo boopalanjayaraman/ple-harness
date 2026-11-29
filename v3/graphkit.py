@@ -17,9 +17,9 @@
 Runs in the harness process (needs spaCy), deterministic, no model calls. Input: the instruction and the output
 of `engkit.py build` (documents.json, text/, records/) fetched from the task container.
 
-  python graphkit.py spec <instruction.md> [--files DIR]        A1 only: the task specification
-  python graphkit.py build --eng DIR --instruction F [--diag]    A1-A5: graph.json (+ diagnostics)
-  python graphkit.py query --eng DIR <key> [--depth 1|2]         a node and its neighbours
+  python -m v3.graphkit spec <instruction.md> [--files DIR]        A1 only: the task specification
+  python -m v3.graphkit build --eng DIR --instruction F [--diag]    A1-A5: graph.json (+ diagnostics)
+  python -m v3.graphkit query --eng DIR <key> [--depth 1|2]         a node and its neighbours
 
 Every node is a key -> value pair: {"id", "class", "key", "value", "attrs", "source"}. Edges are triples
 [from, predicate, to, attrs]. Nothing here is specific to one task: entity types are discovered from the task's
@@ -33,8 +33,7 @@ import sys
 import time
 from collections import Counter, defaultdict
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import rulekit as rk  # noqa: E402  general extraction helpers (tiers, sections, clauses, citations)
+from common import rulekit as rk  # general extraction helpers (tiers, sections, clauses, citations)
 
 # numeric libraries under spaCy: one thread each (the harness container has 2 CPUs; oversubscription made parsing
 # up to 30x slower in local tests)

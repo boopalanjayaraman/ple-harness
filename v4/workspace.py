@@ -72,7 +72,7 @@ class Workspace:
   # ------------------------------------------------------------ extraction
   async def extract(self) -> tuple[dict, str]:
     """Runs engkit build in the container; returns (documents.json, local folder holding text/ and records/)."""
-    with open(os.path.join(HERE, "engkit.py"), encoding="utf8") as f:
+    with open(os.path.join(HERE, "common", "engkit.py"), encoding="utf8") as f:
       await self.s.write_file(f"{ENG}/engkit.py", f.read())
     wd = json.dumps(self.s.workdir)
     r = await self.exec(f"mkdir -p {WORK} && cd {wd} && ENGKIT_DEADLINE=480 ENGKIT_OUT={ENG} python3 {ENG}/engkit.py build "

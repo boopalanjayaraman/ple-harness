@@ -5,3 +5,6 @@
 __pycache__/
 *.pyc
 runs/
+
+# Local docs: hold dataset-derived content (task briefs, acceptance criteria). Never committed; also kept out of the harness build.
+v5/docs/

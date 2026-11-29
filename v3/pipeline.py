@@ -39,10 +39,11 @@ from collections import Counter, defaultdict
 
 import openai
 
-import graphkit as gk
-import harness as h
+from common import llm as h
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+from . import graphkit as gk
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # the repository root
 ENG = "/tmp/eng"                      # extraction output in the task container
 WORK = "/tmp/work"                    # the model's code runs here (an empty folder, not the task folder)
 CALL_CAP_TOKENS = int(os.environ.get("CALL_CAP_TOKENS", "30000"))
@@ -209,7 +210,7 @@ async def diag(run, name, text):
 # ---------------------------------------------------------------- Stage A
 async def stage_a(run):
   s = run.s
-  with open(os.path.join(HERE, "engkit.py"), encoding="utf8") as f:
+  with open(os.path.join(ROOT, "common", "engkit.py"), encoding="utf8") as f:
     await s.write_file(f"{ENG}/engkit.py", f.read())
   r = await s.exec(f"mkdir -p {WORK} && cd {json.dumps(s.workdir)} && ENGKIT_DEADLINE=480 ENGKIT_OUT={ENG} "
                    f"python3 {ENG}/engkit.py build {json.dumps(s.workdir)} > {ENG}/build.log 2>&1; echo exit $?",
