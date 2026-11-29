@@ -27,6 +27,7 @@ class PhaseCost:
   input_tokens: int = 0
   cached_tokens: int = 0
   output_tokens: int = 0
+  dollars: float = 0.0
   seconds: float = 0.0
   retries: int = 0
 
@@ -35,13 +36,10 @@ class PhaseCost:
     self.input_tokens += record.input_tokens
     self.cached_tokens += record.cached_tokens
     self.output_tokens += record.output_tokens
+    self.dollars += record.dollars
     self.seconds += record.seconds
     self.retries += record.retries
 
-  def tokens(self) -> int:
-    """Input plus output tokens: what the task's cost limit counts."""
-    return self.input_tokens + self.output_tokens
-
   def line(self, phase: str) -> str:
     return (f"{phase}: {self.calls} calls, {self.input_tokens:,} tokens in ({self.cached_tokens:,} cached), "
-            f"{self.output_tokens:,} out, {self.seconds:.0f} s, {self.retries} retries")
+            f"{self.output_tokens:,} out, ${self.dollars:.2f}, {self.seconds:.0f} s, {self.retries} retries")

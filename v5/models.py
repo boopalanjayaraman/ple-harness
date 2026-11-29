@@ -15,17 +15,20 @@
 """The model access layer (PRD-1): the single doorway between the harness and the model.
 
 One method, `Models.call(ModelRequest) -> ModelReply`. A call:
-  1. is refused when the task's cost limit is reached (no_answer = budget);
+  1. is refused when the task's spend has reached its dollar limit (no_answer = budget);
   2. is refused when the task is too close to its deadline (time_up), so there is always time to save the answer;
   3. is sent to the one model the entry declares, with the thinking level the request names;
   4. after a temporary failure (no answer, timeout, rate limit, server error) is sent again after a wait;
   5. after a rejection is not sent again (rejected): the same request would be refused again, and rejections
      count against the entry;
   6. when the conversation is too long, says so (too_long) instead of crashing, so the caller can shorten it;
-  7. is recorded: one usage report to the competition, one line of counts in the local log, and its phase's totals.
+  7. is recorded: priced (each token type at its price), one usage report to the competition, one line of counts
+     in the local log, and added to its phase's totals.
 
 Decisions:
-  - The cost limit counts tokens (input plus output), because the competition reports tokens, not money.
+  - The cost limit is in US dollars. The spend is counted after every call, with each token type (uncached input,
+    cached input, output) at its own price. A call starts only while the spend is below the limit, so the limit
+    is overshot by at most one call. A limit needs prices: without them every call would cost $0.
   - 401 and 403 are retried, not treated as rejections: they come from the model gateway refreshing its
     credentials (as in the control harness). The entry only ever calls its own model, so they are not real refusals.
   - The client's own quick retries are switched off; this layer does all retrying, so every retry is counted.
@@ -77,6 +80,8 @@ class Models:
     self.logger = ModelLogger(session, self.settings.model, self.settings.log_dir)
     self.sleep = sleep   # replaced in tests, so retries do not really wait
     self.costs: dict[str, PhaseCost] = {}   # per phase
+    if self.settings.usd_limit and not self.settings.prices.is_set():
+      raise ValueError("V5_USD_LIMIT needs V5_PRICES: without prices every call would cost $0")
 
     # The model itself: the one passed in (tests), the test model, or the real one.
     if model is not None:
@@ -92,7 +97,7 @@ class Models:
     record = CallRecord(request.label, request.phase, request.level, question_chars=request.size_chars())
     started = time.monotonic()
 
-    # 1. The cost limit: no call once the task has used its tokens.
+    # 1. The cost limit: no call once the spend has reached the limit.
     if self.over_budget():
       return await self._finish(record, started, ModelReply.failed(NoAnswer.BUDGET))
 
@@ -133,6 +138,7 @@ class Models:
     record.output_tokens = usage.get("completion_tokens") or 0
     record.cached_tokens = (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
     record.answer_chars = len(reply.text)
+    record.dollars = self.settings.prices.dollars(record.input_tokens, record.cached_tokens, record.output_tokens)
     return await self._finish(record, started, reply)
 
   async def _send(self, request: ModelRequest, time_left: float | None) -> dict[str, Any]:
@@ -193,8 +199,10 @@ class Models:
     return reply
 
   # ------------------------------------------------------------------------------------------ cost
-  def tokens_used(self) -> int:
-    return sum(cost.tokens() for cost in self.costs.values())
+  def dollars_spent(self) -> float:
+    """The task's spend so far, over every phase."""
+    return sum(cost.dollars for cost in self.costs.values())
 
   def over_budget(self) -> bool:
-    return bool(self.settings.token_limit) and self.tokens_used() >= self.settings.token_limit
+    """Whether the spend has reached the dollar limit (never, when there is no limit)."""
+    return bool(self.settings.usd_limit) and self.dollars_spent() >= self.settings.usd_limit

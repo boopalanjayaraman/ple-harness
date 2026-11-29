@@ -14,7 +14,8 @@
 
 """The harness's data types, one per file.
 
-Model layer:  ModelRequest (in), ModelReply (out), ToolCall, CallRecord (logged per call), PhaseCost, ModelSettings
+Model layer:  ModelRequest (in), ModelReply (out), ToolCall, CallRecord (logged per call), PhaseCost, ModelSettings,
+              TokenPrices
 Run records:  Deliverable, Requirement, Conflict, Check
 Tools:        Tool, ToolResult
 Phases:       PhaseResult
@@ -29,11 +30,12 @@ from .model_request import THINKING_LEVELS, ModelRequest, image_part
 from .model_settings import ModelSettings
 from .phase_cost import PhaseCost
 from .phase_result import PhaseResult
+from .token_prices import TokenPrices
 from .requirement import KINDS, Requirement
 from .tool import Tool
 from .tool_call import ToolCall
 from .tool_result import ToolResult
 
 __all__ = ["CallRecord", "Check", "Conflict", "Deliverable", "KINDS", "ModelReply", "ModelRequest", "ModelSettings",
-           "NoAnswer", "PhaseCost", "PhaseResult", "Requirement", "THINKING_LEVELS", "Tool", "ToolCall", "ToolResult",
+           "NoAnswer", "PhaseCost", "PhaseResult", "Requirement", "THINKING_LEVELS", "TokenPrices", "Tool", "ToolCall", "ToolResult",
            "image_part"]

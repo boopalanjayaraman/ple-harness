@@ -30,6 +30,7 @@ class CallRecord:
   input_tokens: int = 0      # all input tokens, cached ones included
   cached_tokens: int = 0
   output_tokens: int = 0
+  dollars: float = 0.0       # what the call cost, each token type at its price
   seconds: float = 0.0       # time taken, retries and waits included
   retries: int = 0
   outcome: str = "ok"        # "ok", or the NoAnswer reason

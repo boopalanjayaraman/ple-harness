@@ -28,5 +28,6 @@ env:
   V5_LEVELS: "requirements=medium,conflicts=high,design=high,produce=medium,review=high"   # thinking level per phase
   V5_STOP_BEFORE_SEC: "240"       # no new model call this close to the deadline
   V5_MAX_ROUNDS: "3"              # rounds of work and review at most
-  V5_TOKEN_LIMIT: "0"             # cost limit per task in tokens (0: none); to be set after dev runs
+  V5_USD_LIMIT: "0"               # cost limit per task in US dollars (0: none); to be set after dev runs
+  V5_PRICES: "input=2,cached=0.2,output=10"   # Gemini Argon, US dollars per million tokens (cached: assumed)
   # V5_LOG_DIR stays unset in a submission: no local log (dev runs set it)
