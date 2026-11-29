@@ -1,0 +1,8 @@
+[
+  {"label": "requirements", "tool_calls": [{"name": "finish", "arguments": {"summary": "test model: no requirements"}}]},
+  {"label": "conflicts", "tool_calls": [{"name": "finish", "arguments": {"summary": "test model: no conflicts"}}]},
+  {"label": "design", "tool_calls": [{"name": "finish", "arguments": {"summary": "test model: no design"}}]},
+  {"label": "produce", "tool_calls": [{"name": "check_deliverables", "arguments": {}},
+                                      {"name": "finish", "arguments": {"summary": "test model: drafts only"}}]},
+  {"label": "review", "tool_calls": [{"name": "report_problems", "arguments": {"problems": []}}]}
+]
