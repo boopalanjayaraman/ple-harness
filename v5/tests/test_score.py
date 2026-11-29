@@ -55,8 +55,9 @@ class ScoreTest(unittest.TestCase):
     yaml = (dst / "submission.yaml").read_text()
     self.assertIn('  HARNESS: "v5"', yaml)
     self.assertIn('  V5_LOG_DIR: "/logs/agent/v5"', yaml)
-    self.assertEqual(yaml.replace('  HARNESS: "v5"', "").replace('  V5_LOG_DIR: "/logs/agent/v5"\n', ""),
-                     (ROOT / "submission.yaml").read_text().replace('  HARNESS: "v3"', ""))
+    def without_run_settings(text):
+      return [line for line in text.splitlines() if not line.startswith(("  HARNESS:", "  V5_LOG_DIR:"))]
+    self.assertEqual(without_run_settings(yaml), without_run_settings((ROOT / "submission.yaml").read_text()))
     self.assertFalse((dst / "v5" / "docs").exists())   # git-ignored files are not built
 
   def test_the_minimal_test_model_script_runs_a_whole_task(self):

@@ -102,7 +102,7 @@ WORSE_ROUND_TWO = [
 ]
 
 
-def run_task(script, time_left=None):
+def run_task(script, time_left=None, token_limit=0):
   tmp = tempfile.mkdtemp()
   root = os.path.join(tmp, "task")
   for rel, text in FILES.items():
@@ -110,7 +110,7 @@ def run_task(script, time_left=None):
     open(os.path.join(root, rel), "w").write(text)
   os.makedirs(os.path.join(root, "output"))
   session = LocalSession(INSTRUCTION, root, time_left)
-  models = Models(session, ModelSettings(log_dir=os.path.join(tmp, "logs")), TestModel(script))
+  models = Models(session, ModelSettings(log_dir=os.path.join(tmp, "logs"), token_limit=token_limit), TestModel(script))
   orch = Orchestrator(session, models, RunState(session, work=os.path.join(tmp, "work")))
   return asyncio.run(orch.run()), session, orch, root, tmp
 
@@ -154,6 +154,17 @@ class RunTest(unittest.TestCase):
     self.assertEqual(orch.models.costs, {})
     self.assertTrue(os.path.exists(os.path.join(root, "output", "submission.zip")))
     self.assertIn("output/submission.zip", message)
+
+  def test_at_the_cost_limit_the_best_version_is_handed_in(self):
+    # Every call costs 1,000 tokens; the limit (1,500) is passed in Requirements, so its next call is refused.
+    script = [dict(entry, usage={"input": 900, "output": 100}) for entry in ROUND_ONE]
+    message, session, orch, root, _ = run_task(script, token_limit=1500)
+    self.assertTrue(orch.models.over_budget())
+    self.assertEqual(sum(c.calls for c in orch.models.costs.values()), 3)   # 2 answered, then 1 refused: budget
+    self.assertIn("no answer (budget)", " ".join(session.logs))
+    self.assertTrue(os.path.exists(os.path.join(root, "output", "submission.zip")))   # the draft is on disk
+    self.assertIn("output/submission.zip", message)                                  # and named in the final message
+    self.assertEqual(session.final_message, message)
 
   def test_guessed_deliverables(self):
     self.assertEqual(guess_deliverables(INSTRUCTION, list(FILES), ["output"]),

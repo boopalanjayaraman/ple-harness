@@ -27,6 +27,8 @@ Decisions:
     limit, counted at the highest token price, so no task can overshoot it.
   - A task whose folder differs from the dataset's release.json is refused: the harness would see other files
     (for example, something left in an output folder), and its score would mean nothing.
+  - The entry copy is made in a temporary folder outside every git repository: the kit lists an entry's files with
+    git, and inside this repository the copy would sit in a git-ignored folder and list as empty.
   - A summary is saved after every task (v5/runs/score/<time>-<label>/), so a stopped run keeps what finished.
 """
 
@@ -41,6 +43,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 V5 = pathlib.Path(__file__).resolve().parent.parent   # the v5 folder
 HERE = V5.parent                                      # the entry (what the kit builds)
@@ -178,6 +181,7 @@ def main() -> int:
   before = json.loads(previous[-1].read_text()) if previous else None
   label = args.label or args.model
   run_dir = RUNS / f"{datetime.datetime.now():%Y%m%d-%H%M%S}-{label}"
+  run_dir.mkdir(parents=True)
   commit = subprocess.run(["git", "describe", "--always", "--dirty"], cwd=HERE, capture_output=True, text=True)
   summary = {"label": label, "model": args.model, "commit": commit.stdout.strip(), "tasks": [], "spent_usd": 0.0}
   env_file = args.kit / "local.env"
@@ -195,17 +199,18 @@ def main() -> int:
       env.update(V5_MODEL="replay", V5_REPLAY_FILE="tests/replay_minimal.json")
     if args.spend_limit:
       env["V5_TOKEN_LIMIT"] = str(int(left / max(prices.values()) * 1e6))
-    shutil.rmtree(run_dir / "entry", ignore_errors=True)
-    make_entry(run_dir / "entry", env)
+    entry = pathlib.Path(tempfile.mkdtemp(prefix="v5-entry-"))
+    make_entry(entry, env)
 
     # Run and grade it with the kit.
-    command = ["uv", "run", "python", "eval/run.py", str(run_dir / "entry"), "--tasks", task,
+    command = ["uv", "run", "python", "eval/run.py", str(entry), "--tasks", task,
                "--out", str(run_dir / task), "--no-export", "--trials", "1", "--tasks-dir", str(args.tasks_dir)]
     if env_file.exists():
       command += ["--env-file", str(env_file)]
     print(f"== {task}", flush=True)
     with open(run_dir / f"{task}.log", "w") as log:
       subprocess.run(command, cwd=args.kit, stdout=log, stderr=subprocess.STDOUT, check=False)
+    shutil.rmtree(entry, ignore_errors=True)
 
     # Keep its results.
     row = read_task(run_dir / task, task, prices)
