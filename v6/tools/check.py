@@ -12,22 +12,27 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The `check` tool: Check the deliverables against their spec and report what is missing or wrong.
-
-Calls deliverable preparation's check; updates each deliverable's status in memory.
-"""
+"""The `check` tool: the deliverables against their spec (deliverable preparation), with what is missing or wrong."""
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from .entities import ToolContext, ToolOutput, ToolSpec
 
-SPEC = ToolSpec(name="check", description="Check the deliverables against their spec and report what is missing or wrong.",
-                fields={},
-                required=[])
+from ..deliverables.check import check
+from ..deliverables.spec import load_spec
+
+SPEC = ToolSpec(name="check", description="Check the deliverables against their spec and report what is missing "
+                "or wrong.", fields={}, required=[])
 
 
 async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
-  """The problems found, or that all is right."""
-  raise NotImplementedError
+  del args
+  spec = await load_spec(ctx.memory, ctx.session, ctx.workspace)
+  report = await check(spec, ctx.session, ctx.memory)
+  if report.ok:
+    return ToolOutput(text=f"all checked outputs are right: {', '.join(report.checked) or 'none recorded'}")
+  lines = [f"- {p.output}: {p.kind}: {p.detail}" for p in report.problems]
+  return ToolOutput(text=f"{len(report.problems)} problems\n" + "\n".join(lines))

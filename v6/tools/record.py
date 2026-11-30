@@ -12,22 +12,50 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The `record` tool: Add or update a requirement, fact, finding, decision, calculation or work item, with its source and quote.
+"""The `record` tool: add or update a requirement, fact, finding, decision, calculation, work item, or deliverable
+entry, with its source; working memory checks each quote at its cited page.
 
-Runs against working memory; the quote is checked at the cited page.
+Decision: a rejected record is a failed step (its reason comes back, and an error is opened under the key "record");
+the next accepted record closes it.
 """
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from .entities import ToolContext, ToolOutput, ToolSpec
 
-SPEC = ToolSpec(name="record", description="Add or update a requirement, fact, finding, decision, calculation or work item, with its source and quote.",
-                fields={"kind": ("string", "requirement, fact, finding, decision, calculation, work_item"), "id": ("string", "to update an existing record"), "fields": ("object", "the record's fields, with source and quote")},
+from ..memory.entities import DeliverableEntry
+from ..memory.memory import KINDS, record_from_fields
+
+SPEC = ToolSpec(name="record", description="Add or update a requirement, fact, finding, decision, calculation, "
+                "work_item or deliverable, with its source and an exact quote.",
+                fields={"kind": ("string", "requirement, fact, finding, decision, calculation, work_item, "
+                                           "deliverable"),
+                        "id": ("string", "to update an existing record"),
+                        "fields": ("object", "the record's fields; source = {document, page, clause} and quote")},
                 required=["kind", "fields"])
 
 
 async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
-  """The record id, or the rejection with its reason."""
-  raise NotImplementedError
+  kind, fields = str(args["kind"]), dict(args.get("fields") or {})
+  # 1. A deliverable entry: what the task asks to hand in (deliverable preparation reads these).
+  if kind == "deliverable":
+    entry = DeliverableEntry(**{k: v for k, v in fields.items() if k in DeliverableEntry.__dataclass_fields__})
+    ctx.memory.set_deliverable(entry)
+    return ToolOutput(text=f"deliverable recorded: {entry.name}", error_key="record")
+  if kind not in KINDS:
+    return ToolOutput(text="", ok=False, error=f"unknown kind {kind}", error_key="record")
+
+  # 2. A record: added, or a new version of an existing one.
+  if args.get("id"):
+    result = ctx.memory.update_record(str(args["id"]), fields)
+  else:
+    try:
+      result = ctx.memory.add_record(record_from_fields(kind, fields))
+    except TypeError as exc:
+      return ToolOutput(text="", ok=False, error=f"bad fields for a {kind}: {exc}", error_key="record")
+  if not result.accepted:
+    return ToolOutput(text="", ok=False, error=f"rejected: {result.reason}", error_key="record")
+  return ToolOutput(text=f"recorded {result.record_id}", error_key="record")

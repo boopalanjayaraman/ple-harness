@@ -25,5 +25,5 @@ class ToolContext:
   workspace: str                  # the memory folder (harness container)
   task_root: str                  # the task's folder (task container)
   output_paths: list[str] = field(default_factory=list)   # where writes are allowed (task container)
+  agent_mem_root: str = "/tmp/agent_mem"   # the scripts' working folder in the task container
   step: int = 0                   # the current model call
-  deliverables: Any = None        # deliverable preparation's spec, for check

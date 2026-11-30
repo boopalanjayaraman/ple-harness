@@ -12,22 +12,28 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The `search` tool: Search document pages and records by words, clause or table title, with filters.
-
-Runs against working memory (harness container).
-"""
+"""The `search` tool: document pages and records by words, clause or table title, with filters (working memory)."""
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from .entities import ToolContext, ToolOutput, ToolSpec
 
-SPEC = ToolSpec(name="search", description="Search document pages and records by words, clause or table title, with filters.",
-                fields={"words": ("string", ""), "kind": ("string", "page, table, requirement, fact, finding, decision, calculation, work_item"), "work_item": ("string", ""), "document": ("string", ""), "clause": ("string", ""), "status": ("string", ""), "limit": ("integer", "default 20")},
+from ..memory.entities import SearchQuery
+
+SPEC = ToolSpec(name="search", description="Search document pages and records by words, clause number or table "
+                "title, with filters; gives ids to read or get.",
+                fields={"words": ("string", ""), "kind": ("string", "page, table, requirement, fact, finding, "
+                                                         "decision, calculation, work_item"),
+                        "work_item": ("string", ""), "document": ("string", ""), "clause": ("string", ""),
+                        "status": ("string", ""), "limit": ("integer", "default 20")},
                 required=[])
 
 
 async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
-  """Short hits, each with its id and source."""
-  raise NotImplementedError
+  query = SearchQuery(**{k: v for k, v in args.items() if k in SearchQuery.__dataclass_fields__})
+  hits = ctx.memory.search(query)
+  lines = [f"{h.item_id} [{h.kind}] {h.source} :: {h.title} :: {h.snippet}" for h in hits]
+  return ToolOutput(text=f"{len(hits)} results\n" + "\n".join(lines))

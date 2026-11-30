@@ -12,22 +12,96 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The `read` tool: Read part of a file: pages, lines, sheet cells, or an email.
+"""The `read` tool: part of a file.
 
-A task file's extracted content comes from working memory; any other file (a script, an artifact, an output) is read through the session.
+Decisions:
+  - A task file intake extracted is read from working memory (pages by number, a sheet's cells), never by printing
+    the raw file; a page range is required for long documents, so whole documents are not printed by accident.
+  - Any other file (a script, an output, a saved result in artifacts/) is read by lines: artifacts from the memory
+    folder here, the rest from the task's container through the session.
 """
 
 from __future__ import annotations
 
+import os
+import re
 from typing import Any
 
 from .entities import ToolContext, ToolOutput, ToolSpec
 
-SPEC = ToolSpec(name="read", description="Read part of a file: pages, lines, sheet cells, or an email.",
-                fields={"path": ("string", "the file"), "pages": ("string", "e.g. 3-5"), "lines": ("string", "e.g. 100-180"), "cells": ("string", "e.g. Rates!A1:F40")},
+SPEC = ToolSpec(name="read", description="Read part of a file: pages of a document, cells of a sheet, or lines of "
+                "any file (scripts, outputs, saved results).",
+                fields={"path": ("string", "the file"), "pages": ("string", "e.g. 3-5"),
+                        "cells": ("string", "e.g. Rates!A1:F40"), "lines": ("string", "e.g. 100-180")},
                 required=["path"])
+MAX_PAGES = 5           # pages per read
+DEFAULT_LINES = 200     # lines per read when none are asked for
 
 
 async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
-  """The chosen part only."""
-  raise NotImplementedError
+  path = str(args["path"])
+  key = f"read {path}"
+  # 1. A task file in memory: pages or cells.
+  relative = path[len(ctx.task_root.rstrip("/")) + 1:] if path.startswith(ctx.task_root.rstrip("/") + "/") else path
+  document = ctx.memory.conn.execute("SELECT id, pages, kind FROM documents WHERE path = ?", (relative,)).fetchone()
+  if document and not args.get("lines"):
+    if args.get("cells"):
+      return ToolOutput(text=read_cells(ctx, document["id"], str(args["cells"])), error_key=key)
+    return ToolOutput(text=read_pages(ctx, document["id"], str(args.get("pages") or "1")), error_key=key)
+
+  # 2. Any other file, by lines.
+  if path.startswith(ctx.workspace):
+    with open(path, encoding="utf8", errors="replace") as f:
+      text = f.read()
+  else:
+    text = (await ctx.session.read_file(path)).decode("utf-8", "replace")
+  lines = text.splitlines()
+  first, last = span(str(args.get("lines") or f"1-{DEFAULT_LINES}"), len(lines))
+  body = "\n".join(f"{n}: {lines[n - 1]}" for n in range(first, last + 1))
+  return ToolOutput(text=f"{path} lines {first}-{last} of {len(lines)}\n{body}", error_key=key)
+
+
+def span(text: str, total: int) -> tuple[int, int]:
+  """A "a-b" or "a" range, within 1..total."""
+  first, _, last = text.partition("-")
+  first_n = max(1, int(first or 1))
+  return first_n, min(total, int(last or first_n)) if total else first_n - 1
+
+
+def read_pages(ctx: ToolContext, document_id: int, pages: str) -> str:
+  """The pages asked for (at most MAX_PAGES), each under its location, in document order."""
+  rows = ctx.memory.conn.execute("SELECT location, heading, text FROM pages WHERE document_id = ? ORDER BY id",
+                                 (document_id,)).fetchall()
+  first, last = span(pages, len(rows))
+  last = min(last, first + MAX_PAGES - 1)
+  chosen = rows[first - 1:last]
+  parts = [f"--- {r['location']} ({r['heading']})\n{r['text']}" for r in chosen]
+  return f"pages {first}-{last} of {len(rows)}\n" + "\n".join(parts)
+
+
+def read_cells(ctx: ToolContext, document_id: int, cells: str) -> str:
+  """A sheet's cells in an A1 range ("Sheet!A1:F40"), from the extracted table."""
+  sheet, _, cell_range = cells.rpartition("!")
+  row = ctx.memory.conn.execute("SELECT rows FROM doc_tables WHERE document_id = ? AND location = ?",
+                                (document_id, f"sheet {sheet}")).fetchone()
+  if not row:
+    raise KeyError(f"no sheet {sheet!r} in this workbook")
+  import json  # pylint: disable=import-outside-toplevel
+  table = json.loads(row["rows"])
+  (c0, r0), (c1, r1) = [a1(part) for part in (cell_range or "A1:Z200").split(":")]
+  lines = []
+  for r in range(r0, min(r1, len(table)) + 1):
+    cells_row = table[r - 1][c0 - 1:c1]
+    lines.append(f"{r}: " + " | ".join("" if c is None else str(c) for c in cells_row))
+  return f"{sheet}!{cell_range}\n" + "\n".join(lines)
+
+
+def a1(ref: str) -> tuple[int, int]:
+  """An A1 reference as (column, row), 1-based."""
+  match = re.fullmatch(r"([A-Za-z]+)(\d+)", ref.strip())
+  if not match:
+    raise ValueError(f"not a cell reference: {ref}")
+  column = 0
+  for letter in match.group(1).upper():
+    column = column * 26 + ord(letter) - 64
+  return column, int(match.group(2))

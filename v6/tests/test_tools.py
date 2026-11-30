@@ -1,0 +1,166 @@
+# Copyright 2026 Boopalan Jayaraman
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""PRD-6 acceptance tests for the tool layer, against a stand-in session (local folders) and a test memory."""
+
+import asyncio
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+from v6.memory.entities import Document, Page, SearchQuery
+from v6.memory.memory import Memory
+from v6.tests.local_session import LocalSession
+from v6.tools.layer import CAP_TOKENS, CHARS_PER_TOKEN, ToolLayer, openai_tools
+
+
+class Task:
+  """A task container stand-in: a task folder with an input file and an output folder, a scripts folder, and the
+  tool layer over a memory holding one extracted document."""
+
+  def __init__(self):
+    base = tempfile.mkdtemp()
+    self.root = os.path.join(base, "task")
+    self.output = os.path.join(self.root, "output")
+    self.scripts = os.path.join(base, "agent_mem")
+    os.makedirs(self.output)
+    os.makedirs(self.scripts)
+    with open(os.path.join(self.root, "spec.txt"), "w") as f:
+      f.write("original input")
+    self.memory = Memory.open(os.path.join(base, "harness_mem"))
+    doc = self.memory.add_document(Document(path="spec.pdf", kind="pdf", size=1, title="Spec"))
+    for n in range(1, 8):
+      self.memory.add_page(Page(document_id=doc, location=f"p{n}", heading=f"Section {n}",
+                                text=f"Page {n} text. Clause 4.{n} limit {n * 10} kV."))
+    session = LocalSession("x", self.root)
+    self.layer = ToolLayer(session, self.memory, os.path.join(base, "harness_mem"), self.root, [self.output],
+                           agent_mem_root=self.scripts)
+    self.step = 0
+
+  def call(self, name, **args):
+    self.step += 1
+    return asyncio.run(self.layer.call(name, args, self.step, f"c{self.step}"))
+
+
+class ToolLayerTest(unittest.TestCase):
+
+  def test_the_tool_list_is_fixed_and_identical_on_every_call(self):
+    task = Task()
+    first = json.dumps(openai_tools(task.layer.list_tools()))
+    task.call("run", command="echo hi")
+    self.assertEqual(json.dumps(openai_tools(task.layer.list_tools())), first)
+    names = [t["function"]["name"] for t in json.loads(first)]
+    self.assertEqual(names, ["run", "read", "search", "get", "list", "query", "look", "write", "record", "plan",
+                             "check", "finish"])
+
+  def test_a_result_over_the_cap_is_saved_in_full_with_a_preview(self):
+    task = Task()
+    result = task.call("run", command="python3 -c \"print('\\n'.join('line %d ' % i + 'x' * 80 for i in range(400)))\"")
+    self.assertTrue(result.artifact_path)
+    with open(result.artifact_path) as f:
+      full = f.read()
+    self.assertEqual(result.full_chars, len(full))
+    self.assertLessEqual(len(result.preview), CAP_TOKENS * CHARS_PER_TOKEN)
+    self.assertIn(f"{len(full):,} characters in total", result.preview)
+    self.assertIn(result.artifact_path, result.preview)
+    self.assertEqual(len(result.preview.splitlines()), 21)   # 20 lines and the note
+
+  def test_a_failing_command_reports_its_error_and_the_error_is_opened_then_closed(self):
+    task = Task()
+    failed = task.call("run", command="python3 build.py")
+    self.assertEqual(failed.status, "error")
+    self.assertIn("exit code", failed.preview)
+    self.assertEqual(task.memory.next_ready().item_id, "error-1")
+    with open(os.path.join(task.root, "build.py"), "w") as f:
+      f.write("print('built')")
+    self.assertEqual(task.call("run", command="python3 build.py").status, "ok")
+    self.assertIsNone(task.memory.next_ready())
+
+  def test_a_command_over_its_time_limit_is_stopped_and_reported(self):
+    task = Task()
+    result = task.call("run", command="sleep 5", timeout_sec=1)
+    self.assertEqual(result.status, "error")
+    self.assertIn("time limit", result.preview)
+
+  def test_read_pages_from_memory_and_lines_from_files(self):
+    task = Task()
+    pages = task.call("read", path="spec.pdf", pages="2-3").preview
+    self.assertIn("--- p2 (Section 2)", pages)
+    self.assertNotIn("Page 4", pages)
+    self.assertIn("pages 1-5 of 7", task.call("read", path="spec.pdf", pages="1-40").preview)   # at most 5 pages
+    self.assertIn("1: original input", task.call("read", path=os.path.join(task.root, "spec.txt")).preview)
+
+  def test_search_get_list_and_query(self):
+    task = Task()
+    hits = task.call("search", words="4.3").preview
+    self.assertIn("page-3", hits)
+    self.assertIn("spec.pdf p3", task.call("get", id="page-3").preview)
+    task.call("record", kind="requirement", fields={"rule": "limit", "quote": "limit 30 kV",
+                                                     "source": {"document": "spec.pdf", "page": "3"}})
+    self.assertIn("req-1", task.call("list", kind="requirement").preview)
+    self.assertIn("req-1", task.call("query", sql="SELECT id FROM requirements").preview)
+    self.assertEqual(task.call("query", sql="DROP TABLE pages").status, "error")
+
+  def test_write_goes_only_to_allowed_places_never_into_the_inputs(self):
+    task = Task()
+    self.assertEqual(task.call("write", path=os.path.join(task.output, "a.md"), content="# A").status, "ok")
+    self.assertEqual(task.call("write", path=os.path.join(task.scripts, "s.py"), content="x = 1").status, "ok")
+    refused = task.call("write", path=os.path.join(task.root, "spec.txt"), content="overwritten")
+    self.assertEqual(refused.status, "error")
+    with open(os.path.join(task.root, "spec.txt")) as f:
+      self.assertEqual(f.read(), "original input")
+    self.assertEqual(task.call("write", path=os.path.join(task.output, "../spec.txt"), content="x").status, "error")
+
+  def test_record_accepts_a_sourced_quote_and_rejects_a_wrong_one(self):
+    task = Task()
+    ok = task.call("record", kind="fact", fields={"name": "limit", "value": "30", "unit": "kV", "quote": "limit 30 kV",
+                                                  "source": {"document": "spec.pdf", "page": "p3"}})
+    self.assertEqual(ok.preview, "recorded fact-1")
+    bad = task.call("record", kind="fact", fields={"name": "limit", "value": "99", "quote": "limit 99 kV",
+                                                   "source": {"document": "spec.pdf", "page": "p3"}})
+    self.assertIn("quote not found", bad.preview)
+    self.assertEqual(task.call("record", kind="deliverable", fields={"name": "/out/x.zip", "format": "zip"}).status, "ok")
+
+  def test_plan_and_finish(self):
+    task = Task()
+    self.assertIn("next ready: plan-1", task.call("plan", action="add", fields={"text": "read the spec"}).preview)
+    done = task.call("finish", final_message="All done.")
+    self.assertTrue(done.finished)
+    self.assertEqual(done.final_message, "All done.")
+
+  def test_every_call_is_logged_as_an_action(self):
+    task = Task()
+    task.call("run", command="true")
+    task.call("nonexistent")
+    task.call("search", words="kV")
+    rows = task.memory.query("SELECT tool, outcome FROM actions ORDER BY id", 10).rows
+    self.assertEqual(rows, [["run", "ok"], ["nonexistent", "error"], ["search", "ok"]])
+
+  def test_the_outbox_is_collected_after_every_run(self):
+    task = Task()
+    helper = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "memory", "script_helper.py")
+    script = (f"import importlib.util; s = importlib.util.spec_from_file_location('m', {helper!r}); "
+              "m = importlib.util.module_from_spec(s); s.loader.exec_module(m); "
+              "m.note_fact('limit', 30, 'kV', 'spec.pdf', '3', 'limit 30 kV')")
+    command = f"AGENT_MEM_DIR={task.scripts} {sys.executable} -c \"{script}\""
+    result = task.call("run", command=command)
+    self.assertIn("[memory outbox: 1 records added]", result.preview)
+    self.assertEqual([h.item_id for h in task.memory.list_records(SearchQuery(kind="fact"))], ["fact-1"])
+    self.assertTrue(os.path.exists(os.path.join(task.scripts, "memory_export.json")))
+
+
+if __name__ == "__main__":
+  unittest.main()

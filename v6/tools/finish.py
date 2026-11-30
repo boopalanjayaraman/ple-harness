@@ -12,22 +12,19 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The `finish` tool: End the task, with the final message when the task asks for one.
-
-Tells the loop to stop; the loop then runs the hand-in check.
-"""
+"""The `finish` tool: end the task, with the final message when the task asks for one; the loop then hands in."""
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from .entities import ToolContext, ToolOutput, ToolSpec
 
 SPEC = ToolSpec(name="finish", description="End the task, with the final message when the task asks for one.",
-                fields={"final_message": ("string", "")},
-                required=[])
+                fields={"final_message": ("string", "")}, required=[])
 
 
 async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
-  """Marks the run finished; the final message is kept for hand-in."""
-  raise NotImplementedError
+  del ctx
+  return ToolOutput(text="finishing", finished=True, final_message=str(args.get("final_message") or ""))

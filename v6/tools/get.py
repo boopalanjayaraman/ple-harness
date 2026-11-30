@@ -12,22 +12,21 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The `get` tool: Get one page, table or record in full, with its source and history.
-
-Runs against working memory.
-"""
+"""The `get` tool: one page, table or record in full, with its source and history (working memory)."""
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from .entities import ToolContext, ToolOutput, ToolSpec
 
-SPEC = ToolSpec(name="get", description="Get one page, table or record in full, with its source and history.",
-                fields={"id": ("string", "e.g. req-12, page-341")},
-                required=["id"])
+SPEC = ToolSpec(name="get", description="Get one page, table or record in full by its id, with its source and "
+                "history.", fields={"id": ("string", "e.g. req-12, page-341, table-7")}, required=["id"])
 
 
 async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
-  """The item in full."""
-  raise NotImplementedError
+  view = ctx.memory.get(str(args["id"]))
+  text = json.dumps({"id": view.item_id, "kind": view.kind, "source": view.source, "quote_checked": view.quote_checked,
+                     "fields": view.fields, "history": view.history}, default=str, indent=1)
+  return ToolOutput(text=text)

@@ -12,22 +12,26 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The `plan` tool: Add, update, reorder or block a plan item; shows the next ready item.
-
-Runs against working memory.
-"""
+"""The `plan` tool: add, update, reorder or block a plan item; shows the next ready item (working memory)."""
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from .entities import ToolContext, ToolOutput, ToolSpec
 
+from ..memory.entities import PlanChange
+
 SPEC = ToolSpec(name="plan", description="Add, update, reorder or block a plan item; shows the next ready item.",
-                fields={"action": ("string", "add, update, reorder, block"), "id": ("string", ""), "fields": ("object", "text, status, priority, depends_on, work_item, note")},
+                fields={"action": ("string", "add, update, reorder, block"), "id": ("string", ""),
+                        "fields": ("object", "text, status, priority, depends_on, work_item, note")},
                 required=["action"])
 
 
 async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
-  """The item as it now is, and the next ready one."""
-  raise NotImplementedError
+  item = ctx.memory.plan(PlanChange(action=str(args["action"]), item_id=str(args.get("id") or ""),
+                                    fields=dict(args.get("fields") or {})))
+  ready = ctx.memory.next_ready()
+  text = f"{item.item_id} [{item.status}, priority {item.priority}] {item.text}"
+  return ToolOutput(text=text + (f"\nnext ready: {ready.item_id}: {ready.text}" if ready else "\nnext ready: none"))

@@ -12,22 +12,36 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The `write` tool: Write or append a file in the working area or the task's output folder.
+"""The `write` tool: write or append a file in the allowed places of the task's container.
 
-Acts in the task's container through the session; refused outside the allowed places.
+Decision: allowed only under the output locations and the scripts' working folder; never in the task's input files.
 """
 
 from __future__ import annotations
 
+import posixpath
 from typing import Any
 
 from .entities import ToolContext, ToolOutput, ToolSpec
 
-SPEC = ToolSpec(name="write", description="Write or append a file in the working area or the task's output folder.",
-                fields={"path": ("string", "the file"), "content": ("string", "the text"), "append": ("boolean", "default false")},
+SPEC = ToolSpec(name="write", description="Write or append a file: scripts and notes in the working folder, "
+                "deliverables in the task's output folder.",
+                fields={"path": ("string", "the file"), "content": ("string", "the text"),
+                        "append": ("boolean", "default false")},
                 required=["path", "content"])
 
 
+def allowed(ctx: ToolContext, path: str) -> bool:
+  """Whether a path is under an output location or the scripts' working folder."""
+  path = posixpath.normpath(path)
+  places = [posixpath.normpath(p) for p in [*ctx.output_paths, ctx.agent_mem_root]]
+  return any(path == p or path.startswith(p + "/") for p in places)
+
+
 async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
-  """The size written, or the refusal."""
-  raise NotImplementedError
+  path = str(args["path"])
+  if not allowed(ctx, path):
+    places = ", ".join([*ctx.output_paths, ctx.agent_mem_root])
+    return ToolOutput(text="", ok=False, error=f"writing is allowed only under: {places}", error_key=f"write {path}")
+  size = await ctx.session.write_file(path, str(args["content"]), append=bool(args.get("append")))
+  return ToolOutput(text=f"wrote {path} ({size} bytes)", files_written=[path], error_key=f"write {path}")
