@@ -12,14 +12,20 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The converters, one per file type, found by extension. The thin build has pdf, spreadsheet, text (csv, txt, md),
-word and email; later: dxf, ifc, images (OCR), and the rest of the file-type list."""
+"""The converters, one per file type, found by extension. The thin build has pdf, spreadsheet, text (csv, txt, md,
+sec), word and email; later: dxf, ifc, images (OCR), and the rest of the file-type list."""
 
 from __future__ import annotations
 
+import os
 from types import ModuleType
+
+from . import email_file, pdf, spreadsheet, text, word
+
+CONVERTERS = (pdf, spreadsheet, text, word, email_file)
 
 
 def converter_for(path: str) -> ModuleType | None:
   """The converter module whose EXTENSIONS include the file's extension, or None (the file is listed, not read)."""
-  raise NotImplementedError
+  extension = os.path.splitext(path)[1].lower()
+  return next((c for c in CONVERTERS if extension in c.EXTENSIONS), None)

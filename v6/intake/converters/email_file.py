@@ -12,20 +12,45 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Email converter: headers and body.
+"""Email converter (.eml): sender, recipients, date, subject and thread in the document's details; the body as a page.
 
-Each converter is one file with the same two names: EXTENSIONS (the file types it reads) and convert(path, document)
-(the extraction). Adding a type adds a file and touches nothing else.
+Decisions:
+  - Python's standard email library reads it (nothing else needed).
+  - The body is the plain-text part; without one, the HTML part with its tags removed.
+  - Attachments are listed in the document's details by name; reading them is not in the thin build.
 """
 
 from __future__ import annotations
 
-from ...memory.entities import Document
+import email
+import re
+from email import policy
+
+from ...memory.entities import Document, Page
 from ..entities import ExtractedFile
 
 EXTENSIONS = {".eml"}
 
 
 def convert(path: str, document: Document) -> ExtractedFile:
-  """Sender, recipients, date, subject and thread in the document's details; the body as a page; attachments listed as files of their own."""
-  raise NotImplementedError
+  with open(path, "rb") as f:
+    message = email.message_from_binary_file(f, policy=policy.default)
+
+  # 1. The headers.
+  document.title = str(message.get("subject", ""))
+  document.date = str(message.get("date", ""))
+  document.details.update({"from": str(message.get("from", "")), "to": str(message.get("to", "")),
+                           "cc": str(message.get("cc", "")), "subject": document.title,
+                           "thread": str(message.get("in-reply-to", "") or message.get("references", "")),
+                           "attachments": [p.get_filename() for p in message.iter_attachments() if p.get_filename()]})
+
+  # 2. The body.
+  part = message.get_body(preferencelist=("plain", "html"))
+  body = part.get_content() if part is not None else ""
+  if part is not None and part.get_content_type() == "text/html":
+    body = re.sub(r"<[^>]+>", " ", body)
+  header = f"From: {document.details['from']}\nTo: {document.details['to']}\nDate: {document.date}\n" \
+           f"Subject: {document.title}\n\n"
+  out = ExtractedFile(document=document)
+  out.pages.append(Page(document_id=0, location="body", heading=document.title, text=header + body))
+  return out
