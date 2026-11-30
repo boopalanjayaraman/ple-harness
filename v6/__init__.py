@@ -12,21 +12,27 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Harness v6, being rebuilt (self-contained: it uses nothing outside this folder, and never imports from v5).
+"""Harness v6, being rebuilt: one model in one loop, working through code and files (the v6 single-loop design).
+Self-contained: it imports nothing from outside this folder (the competition image keeps only the entry), and never
+from v5. The control-harness copy that was here is kept at the git tag v6-control-copy.
 
-The control-harness copy that was here is kept at the git tag v6-control-copy. What is here now are starting points:
-
-| file              | holds |
+| folder or file    | holds |
 |-------------------|-------|
-| models.py         | the model access layer (from v5): `Models.call(ModelRequest) -> ModelReply` |
+| runlog/           | the run log contract (PRD-9): FORMAT.md, the writer, the reader, the record classes |
+| memory/           | working memory (PRD-5): memory.db and its views; the bridges and the script helper for the task container |
+| intake/           | intake and index (PRD-4): every task file into memory, the file overview; one converter per file type |
+| tools/            | the tool layer (PRD-6): one tool per file, run, capped, logged and failure-handled by layer.py |
+| context/          | the context builder (PRD-7): the request for every call, cut by code |
+| deliverables/     | deliverable preparation (PRD-8): spec, check, packaging, final message; writers later |
+| models.py         | the model access layer (PRD-1, from v5): `Models.call(ModelRequest) -> ModelReply` |
 | model_logger.py   | the model layer's logging (from v5): usage reports, the local counts log |
 | test_model.py     | the test model (from v5): prepared answers, no network |
-| call_trace.py     | dev runs only: every call's full request and reply (run-log-viewer/FORMAT.md) |
+| call_trace.py     | the earlier dev-run trace; replaced by runlog/ in step 2 |
 | entities/         | the model layer's data types, one per file |
 | session.py        | the platform's session, typed (from v5) |
-| engkit.py         | the document index, search and text extractor, run in the task container (from v5) |
-| devtools/         | run on our machine only: score.py (v6's copy of the scoring tool; the shared one is devtools/score.py at the top), upload_langfuse.py (send dev-run traces to Langfuse) |
-| tests/            | local_session.py: a stand-in session for offline tests |
+| engkit.py         | v5's document index, search and text extractor (a starting point for intake) |
+| devtools/         | run on our machine only: score.py (v6's earlier copy), upload_langfuse.py |
+| tests/            | offline tests |
 
-There is no `solve` yet: HARNESS=v6 does not run until the new build adds one.
+There is no `solve` yet: HARNESS=v6 does not run until step 8 wires the loop.
 """

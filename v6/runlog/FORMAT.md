@@ -1,0 +1,44 @@
+# Run log format, version 2 (PRD-9 Run log contract)
+
+The one log format every harness writes and the run log viewer reads. It lives inside the harness (v6/runlog/),
+because the competition image keeps only the entry folder: the harness imports the writer (`writer.py`); the viewer,
+a dev tool, imports the reader (`reader.py`) from here.
+
+## The file
+
+- One file per run, `<run_id>.runlog.jsonl`; one JSON record per line, appended as the run goes, so a run cut short
+  still leaves a readable file (missing only `run_end`).
+- Every record has `record` (its type, below), `run_id` (a GUID made at the start) and `format_version`.
+
+## Records
+
+| record | when | fields (entity class) |
+|---|---|---|
+| `run_start` | first line | `RunStart` |
+| `message` | each distinct message, once (dev runs only) | `MessageEntry` |
+| `tools` | each distinct tool list, once (dev runs only) | `ToolListEntry` |
+| `context_build` | every request built | `ContextBuild` |
+| `model_call` | every call to the model | `ModelCall` |
+| `tool_call` | every tool call | `ToolCall` |
+| `run_end` | last line written by the harness | `RunEnd` |
+| `graded` | appended by the local scoring tool after grading | `Graded` |
+
+The fields of each are in `runlog/entities/`, one class per file, with a comment per field.
+
+## Rules
+
+- **Messages in the chat format the harness sends,** so a logged request can be replayed as is. A request lists the
+  ids of the messages it used; `request_sha256` is the SHA-256 of `json.dumps(messages)` (Python defaults) of the
+  exact list sent, so the rebuilt request can be checked character for character.
+- **Standard names** from the OpenTelemetry conventions for AI model calls where one exists:
+  `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`. The others are this format's own.
+- **Tool lists** are stored once each (`tools`), like messages, so a logged request can be replayed with the exact
+  tools it offered.
+- **Purpose labels** in a submission are made by the harness from the role and step number (`loop step 12`), never
+  model-written text, which can contain task content. Dev runs may use any label.
+- **Totals** in `run_end` are the sums of the `model_call` records the writer wrote, so they always agree.
+- **Content only in dev runs.** Requests, replies, messages, tool inputs and tool results are written only when the
+  content switch is on. In a submission only the numbers are written, and the switch cannot be turned on (it is a
+  file that git ignores, so a committed entry never has it).
+- **Versions.** Version 1 is the earlier v6 trace (`*.trace.jsonl`, written by v6/call_trace.py); the reader still
+  opens it. A new version only adds fields or records.
