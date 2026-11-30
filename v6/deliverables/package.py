@@ -12,15 +12,49 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""package: the zip (or other container) built from the written files, members at its root as the spec says."""
+"""package: every zip in the spec rebuilt from its members (PRD-8).
+
+Decisions:
+  - A zip's members are taken from the zip's own folder by their names (output/x.xlsx for a member x.xlsx; a member
+    with a folder, such as specs/a.docx, from output/specs/a.docx), and stored under those names, so they sit at the
+    zip's root unless the spec gives a folder.
+  - The zip is built inside the task's container with Python's standard zipfile, so no file has to travel; each
+    rebuild replaces the previous zip.
+"""
 
 from __future__ import annotations
 
+import json
+import posixpath
+import shlex
 from typing import Any
 
 from .entities import DeliverableSpec, PackageResult
 
+ZIP_COMMAND = r'''python3 -c "
+import json, os, sys, zipfile
+target, members = sys.argv[1], json.loads(sys.argv[2])
+folder = os.path.dirname(target)
+present = [m for m in members if os.path.isfile(os.path.join(folder, m))]
+with zipfile.ZipFile(target + '.tmp', 'w', zipfile.ZIP_DEFLATED) as z:
+    for m in present:
+        z.write(os.path.join(folder, m), m)
+os.replace(target + '.tmp', target)
+print(json.dumps({'members': present, 'missing': [m for m in members if m not in present], 'size': os.path.getsize(target)}))
+" '''
+
 
 async def package(spec: DeliverableSpec, session: Any) -> list[PackageResult]:
-  """Every container in the spec rebuilt from its members (each rebuild replaces the previous one)."""
-  raise NotImplementedError
+  """Every zip in the spec rebuilt from its members."""
+  results = []
+  for output in spec.outputs:
+    if output.format != "zip" or not output.members:
+      continue
+    members = [posixpath.normpath(m.lstrip("/")) for m in output.members]
+    command = ZIP_COMMAND + " ".join(shlex.quote(a) for a in (output.name, json.dumps(members)))
+    reply = await session.exec(command, timeout_sec=300)
+    if reply.get("exit_code") != 0:
+      raise OSError(f"could not build {output.name}: {reply.get('output', '')[-300:]}")
+    made = json.loads(reply["output"].strip().splitlines()[-1])
+    results.append(PackageResult(path=output.name, members=made["members"], size=made["size"], missing=made["missing"]))
+  return results
