@@ -14,25 +14,35 @@
 
 """ContextBuilder: the context builder's contract (PRD-7).
 
-Order of every request: the fixed opening (identical byte for byte, so it is cached); the conversation, with older
-tool results cut; then state.json and summary.md last (they change every step).
+Order of every request: the fixed opening (a system message with the instructions and the memory schema, then a
+user message with the task's instruction and the file overview: identical byte for byte, so it is cached); the
+conversation, with older tool results cut; then one user message with state.json and summary.md (they change every
+step, so they go last).
 
 Decisions:
   - Cutting is done by code, never by asking the model: when the request would pass the limit (100,000 tokens to
     start), the oldest tool results are replaced by one-line stubs until it is under the target (about 70% of the
     limit), so cuts are rare and large.
   - Never cut: the fixed opening, the model's own messages, the last two steps in full, state and summary.
-  - A tool call and its result are always kept or stubbed together.
-  - Stable cuts: once stubbed, a result stays stubbed in every later request (the builder remembers its stubs).
+  - A tool call and its result are always kept or stubbed together (a stub replaces the result's text only).
+  - Stable cuts: once stubbed, a result stays stubbed in every later request (the builder remembers its stubs and
+    the steps it dropped).
   - Still too long after every allowed stub (rare): drop the oldest whole steps, which summary.md covers.
   - The conversation record itself is never changed; the builder only decides what goes into each request.
+  - A step is one assistant message and the tool results that answer it.
 """
 
 from __future__ import annotations
 
+import json
+import re
 from typing import Any
 
-from .entities import BuiltRequest, FixedOpening
+from .entities import BuiltRequest, Cut, FixedOpening
+
+CHARS_PER_TOKEN = 4
+SAFETY_MARGIN = 1.10   # the character estimate is padded by 10%, as estimates run low on numbers and code
+SAVED_AT = re.compile(r"saved at (\S+)")
 
 
 class ContextBuilder:
@@ -40,9 +50,79 @@ class ContextBuilder:
   def __init__(self, limit_tokens: int = 100_000, target_share: float = 0.70, keep_steps: int = 2,
                count_tokens: Any = None):
     """count_tokens: the models part's token count, if it has one; else about 4 characters per token, with a margin."""
-    raise NotImplementedError
+    self.limit_tokens = limit_tokens
+    self.target_tokens = int(limit_tokens * target_share)
+    self.keep_steps = keep_steps
+    self.count_tokens = count_tokens
+    self.stubbed: dict[str, str] = {}   # tool call id -> its stub, kept for every later request
+    self.dropped_steps = 0              # the oldest steps dropped so far, kept dropped
 
   def build(self, opening: FixedOpening, conversation: list[dict[str, Any]], state_json: str,
             summary_md: str) -> BuiltRequest:
     """The request for the next call: messages in order, its estimated size, and the cuts made for it."""
-    raise NotImplementedError
+    # 1. The fixed parts: the opening, and the state at the end.
+    instructions = f"{opening.instructions}\n\n{opening.memory_schema}"
+    task = {"role": "user", "content": f"# The task\n{opening.task_instruction}\n\n# Task files\n{opening.file_overview}"}
+    state = {"role": "user", "content": f"# state.json\n{state_json}\n\n# summary.md\n{summary_md}"}
+
+    # 2. The conversation as steps, with the stable cuts made before applied again.
+    steps = split_steps(conversation)
+    cuts: list[Cut] = []
+    kept = steps[self.dropped_steps:]
+
+    def request() -> list[dict[str, Any]]:
+      return [task] + [self._with_stubs(m) for step in kept for m in step] + [state]
+
+    def size(messages: list[dict[str, Any]]) -> int:
+      return self._estimate(instructions, messages, opening.tools)
+
+    # 3. Over the limit: stub the oldest results (not in the last steps) until under the target.
+    if size(request()) > self.limit_tokens:
+      for message in [m for step in kept[:-self.keep_steps or None] for m in step]:
+        if size(request()) <= self.target_tokens:
+          break
+        if message.get("role") == "tool" and message.get("tool_call_id") not in self.stubbed:
+          cuts.append(self._stub(message, size(request())))
+
+    # 4. Still over (rare): drop the oldest whole steps, keeping the last ones.
+    while size(request()) > self.limit_tokens and len(kept) > self.keep_steps:
+      dropped = kept.pop(0)
+      self.dropped_steps += 1
+      cuts.append(Cut(kind="drop", target=f"step {self.dropped_steps}",
+                      chars=len(json.dumps(dropped)), reason="over the limit after every allowed stub"))
+
+    messages = request()
+    return BuiltRequest(instructions=instructions, messages=messages, tools=opening.tools,
+                        size_tokens=size(messages), cuts=cuts)
+
+  def _with_stubs(self, message: dict[str, Any]) -> dict[str, Any]:
+    """The message as sent: a stubbed tool result's text replaced by its stub (the record is not changed)."""
+    stub = self.stubbed.get(message.get("tool_call_id", "")) if message.get("role") == "tool" else None
+    return {**message, "content": stub} if stub is not None else message
+
+  def _stub(self, message: dict[str, Any], size_before: int) -> Cut:
+    """Replaces a tool result by a one-line stub, from now on."""
+    text = str(message.get("content") or "")
+    saved = SAVED_AT.search(text)
+    where = f"full result saved at {saved.group(1)}" if saved else "read or rerun it if needed"
+    self.stubbed[message["tool_call_id"]] = f"[older tool result cut to save space: {len(text):,} characters; {where}]"
+    return Cut(kind="stub", target=message["tool_call_id"], chars=len(text),
+               reason=f"request at {size_before:,} tokens, over the {self.limit_tokens:,} limit; cutting to "
+                      f"{self.target_tokens:,}")
+
+  def _estimate(self, instructions: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> int:
+    """The request's size in tokens: the models part's count if given, else characters / 4 with a margin."""
+    text = instructions + json.dumps(messages) + json.dumps(tools)
+    if self.count_tokens is not None:
+      return int(self.count_tokens(text))
+    return int(len(text) / CHARS_PER_TOKEN * SAFETY_MARGIN)
+
+
+def split_steps(conversation: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+  """The conversation as steps: each assistant message with the messages after it, up to the next assistant message."""
+  steps: list[list[dict[str, Any]]] = []
+  for message in conversation:
+    if message.get("role") == "assistant" or not steps:
+      steps.append([])
+    steps[-1].append(message)
+  return steps
