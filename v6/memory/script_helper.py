@@ -14,27 +14,50 @@
 
 """agent_mem: the helper the model's scripts import inside the task container (copied there by bridges.py).
 
-Standard library only (task containers differ). Writes one JSON file per call to /tmp/agent_mem/outbox/; the harness
-collects them after the script's `run`. Reads the export with load_memory().
+  import sys; sys.path.insert(0, "/tmp/agent_mem"); import agent_mem
+  agent_mem.note_fact("soil resistivity", 90, "C-cm/W", "geo/report.pdf", "12", "rho = 90 C-cm/W", work_item="C03")
+
+Standard library only (task containers differ). Each call writes one JSON file to the outbox; the harness collects
+them after the script's `run` and checks each fact's quote at its source. load_memory() reads the export.
+The folder is /tmp/agent_mem, or AGENT_MEM_DIR when set (tests).
 """
 
 from __future__ import annotations
 
+import json
+import os
+import time
+import uuid
 from typing import Any
+
+ROOT = os.environ.get("AGENT_MEM_DIR", "/tmp/agent_mem")
+
+
+def _write(kind: str, fields: dict[str, Any]) -> None:
+  """One outbox file per entry, written whole (a temporary name, then renamed), so the harness never reads half."""
+  folder = os.path.join(ROOT, "outbox")
+  os.makedirs(folder, exist_ok=True)
+  name = f"{time.time_ns()}-{uuid.uuid4().hex[:8]}.json"
+  with open(os.path.join(folder, name + ".tmp"), "w", encoding="utf8") as f:
+    json.dump({"kind": kind, "fields": fields}, f, default=str)
+  os.replace(os.path.join(folder, name + ".tmp"), os.path.join(folder, name))
 
 
 def note_fact(name: str, value: Any, unit: str, document: str, page: str, quote: str, work_item: str = "",
               clause: str = "") -> None:
   """A fact with its source, to be source-checked and recorded."""
-  raise NotImplementedError
+  _write("fact", {"name": name, "value": str(value), "unit": unit, "work_item": work_item, "quote": quote,
+                  "source": {"document": document, "page": str(page), "clause": clause}})
 
 
-def note_calculation(name: str, result: Any, unit: str, inputs: list[str], script: str, function: str,
+def note_calculation(name: str, result: Any, unit: str, inputs: list[str], script: str, function: str = "",
                      work_item: str = "") -> None:
   """A computed result, with the facts it used (their ids) and the script that made it."""
-  raise NotImplementedError
+  _write("calculation", {"name": name, "result": str(result), "unit": unit, "inputs": list(inputs),
+                         "script": script, "function": function, "work_item": work_item})
 
 
 def load_memory() -> dict:
   """The read-only export: requirements, facts and work items."""
-  raise NotImplementedError
+  with open(os.path.join(ROOT, "memory_export.json"), encoding="utf8") as f:
+    return json.load(f)

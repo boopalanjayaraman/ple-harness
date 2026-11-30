@@ -17,118 +17,420 @@
 Decisions:
   - One SQLite database (memory.db) in the memory folder, with FTS5 full-text search over page text and record
     wording; a plain scan if FTS5 is missing.
-  - Every record is checked against its source: the quoted text must appear at the cited document and page, ignoring
-    spacing and line breaks; otherwise it is rejected with the reason.
-  - History, never overwrite: an update is a new version that replaces the old one by id.
-  - One writer at a time; every write is a transaction, so a crash never leaves a half-written database.
+  - Every record is checked against its source (source_check.py); otherwise it is rejected with the reason.
+  - History, never overwrite: an update is a new version of the same id; the old one stays (current = 0).
+  - One writer: this object holds the only writing connection, and every write is one transaction, so a crash
+    never leaves a half-written database. The query tool gets its own read-only connection.
   - Nothing is written outside the memory folder (/tmp/agent_mem/ in a run).
 """
 
 from __future__ import annotations
 
+import dataclasses
+import json
+import os
+import sqlite3
+from typing import Any
+
+from . import schema, views
 from .entities import (ActionEntry, AppAction, Calculation, Decision, DeliverableEntry, DocTable, Document,
                        ErrorEntry, Fact, Finding, GeometryItem, ImageEntry, Page, PlanChange, PlanItem, QueryResult,
-                       RecordResult, RecordView, Requirement, SearchHit, SearchQuery, ViewFiles, WorkItem)
+                       RecordResult, RecordView, Requirement, SearchHit, SearchQuery, Source, ViewFiles, WorkItem)
+from .plan import item_from_row, next_ready
+from .source_check import check_quote
 
 AnyRecord = Requirement | Fact | Finding | Decision | Calculation | WorkItem
+# Record kinds: class, id prefix, and the fields whose words are searched.
+KINDS = {"requirement": (Requirement, "req", ("rule", "value", "unit", "condition")),
+         "fact": (Fact, "fact", ("name", "value", "unit")),
+         "finding": (Finding, "find", ("conflict", "decision", "reason")),
+         "decision": (Decision, "dec", ("question", "choice", "reason")),
+         "calculation": (Calculation, "calc", ("name", "result", "unit")),
+         "work_item": (WorkItem, "item", ("item_id", "kind", "note"))}
+KIND_OF = {cls: kind for kind, (cls, _, _) in KINDS.items()}
+SNIPPET_CHARS = 160
 
 
 class Memory:
 
+  def __init__(self, folder: str, conn: sqlite3.Connection, fts: bool):
+    self.folder = folder
+    self.conn = conn
+    self.fts = fts   # whether FTS5 is available; else search scans
+
   @classmethod
   def open(cls, folder: str) -> Memory:
     """The memory in `folder`: created if new, reopened if it exists."""
-    raise NotImplementedError
+    # 1. The database and its tables.
+    os.makedirs(folder, exist_ok=True)
+    conn = sqlite3.connect(os.path.join(folder, "memory.db"))
+    conn.row_factory = sqlite3.Row
+    with conn:
+      conn.executescript(schema.TABLES)
+      for view, kind in schema.KIND_VIEWS.items():
+        conn.execute(schema.view_sql(view, kind))
+
+    # 2. Full-text search, if this SQLite has it.
+    try:
+      with conn:
+        conn.executescript(schema.FTS_TABLES)
+      fts = True
+    except sqlite3.OperationalError:
+      fts = False
+    return cls(folder, conn, fts)
 
   # ------------------------------------------------------------------ extracted content (written by intake)
   def add_document(self, document: Document) -> int:
-    raise NotImplementedError
+    with self.conn:
+      cursor = self.conn.execute(
+          "INSERT INTO documents (path, kind, size, title, revision, date, status, pages, extraction, sha256, details)"
+          " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+          (document.path, document.kind, document.size, document.title, document.revision, document.date,
+           document.status, document.pages, document.extraction, document.sha256, json.dumps(document.details)))
+    return cursor.lastrowid
 
   def add_page(self, page: Page) -> int:
-    raise NotImplementedError
+    with self.conn:
+      cursor = self.conn.execute("INSERT INTO pages (document_id, location, heading, text, scanned) VALUES (?,?,?,?,?)",
+                                 (page.document_id, page.location, page.heading, page.text, int(page.scanned)))
+      if self.fts:
+        self.conn.execute("INSERT INTO pages_fts (rowid, heading, text) VALUES (?,?,?)",
+                          (cursor.lastrowid, page.heading, page.text))
+    return cursor.lastrowid
 
   def add_table(self, table: DocTable) -> int:
-    raise NotImplementedError
+    with self.conn:
+      cursor = self.conn.execute(
+          "INSERT INTO doc_tables (document_id, location, title, rows, formulas) VALUES (?,?,?,?,?)",
+          (table.document_id, table.location, table.title, json.dumps(table.rows, default=str),
+           json.dumps(table.formulas) if table.formulas is not None else None))
+    return cursor.lastrowid
 
   def add_geometry(self, item: GeometryItem) -> int:
-    raise NotImplementedError
+    with self.conn:
+      cursor = self.conn.execute(
+          "INSERT INTO geometry (document_id, kind, layer, coordinates, attributes) VALUES (?,?,?,?,?)",
+          (item.document_id, item.kind, item.layer, json.dumps(item.coordinates), json.dumps(item.attributes)))
+    return cursor.lastrowid
 
   def add_image(self, image: ImageEntry) -> int:
-    raise NotImplementedError
+    with self.conn:
+      cursor = self.conn.execute("INSERT INTO images (document_id, page, region, path, note) VALUES (?,?,?,?,?)",
+                                 (image.document_id, image.page, image.region, image.path, image.note))
+    return cursor.lastrowid
+
+  def document_by_path(self, path: str) -> Document | None:
+    """The document entry for a path (intake uses it to skip unchanged files)."""
+    row = self.conn.execute("SELECT * FROM documents WHERE path = ?", (path,)).fetchone()
+    if not row:
+      return None
+    fields = {k: row[k] for k in row.keys() if k not in ("id", "details")}
+    return Document(**fields, details=json.loads(row["details"] or "{}"))
 
   # ------------------------------------------------------------------ records (written through the tools)
   def add_record(self, record: AnyRecord) -> RecordResult:
-    """Adds a requirement, fact, finding, decision, calculation or work item after the source check; gives back its
-    id, or a rejection with the reason."""
-    raise NotImplementedError
+    """Adds a record after the source check; gives back its id, or a rejection with the reason."""
+    kind = KIND_OF[type(record)]
+    reason = self._source_problem(record)
+    if reason:
+      return RecordResult(accepted=False, reason=reason)
+    prefix = KINDS[kind][1]
+    count = self.conn.execute("SELECT COUNT(DISTINCT id) FROM records WHERE kind = ?", (kind,)).fetchone()[0]
+    record_id = f"{prefix}-{count + 1}"
+    self._insert_version(record_id, kind, 1, record)
+    return RecordResult(accepted=True, record_id=record_id)
 
   def update_record(self, record_id: str, changes: dict) -> RecordResult:
-    """A new version with the changed fields (source-checked again if the source or quote changed); the old version
-    is kept as history."""
-    raise NotImplementedError
+    """A new version with the changed fields, source-checked again; the old version is kept as history."""
+    # 1. The current version, with the changes applied.
+    row = self.conn.execute("SELECT kind, version, fields FROM records WHERE id = ? AND current = 1",
+                            (record_id,)).fetchone()
+    if not row:
+      return RecordResult(accepted=False, reason=f"no record {record_id}")
+    try:
+      record = record_from_fields(row["kind"], {**json.loads(row["fields"]), **changes})
+    except TypeError as exc:
+      return RecordResult(accepted=False, reason=f"bad fields for a {row['kind']}: {exc}")
+
+    # 2. Checked, then stored as the next version.
+    reason = self._source_problem(record)
+    if reason:
+      return RecordResult(accepted=False, reason=reason)
+    self._insert_version(record_id, row["kind"], row["version"] + 1, record)
+    return RecordResult(accepted=True, record_id=record_id)
+
+  def _source_problem(self, record: AnyRecord) -> str:
+    """"" when the record's quotes are at their sources (or it needs none); else the reason."""
+    if isinstance(record, (Requirement, Fact)):
+      return check_quote(self.conn, record.source.document, record.source.page, record.quote)
+    if isinstance(record, Finding):
+      if not record.sources or len(record.sources) != len(record.quotes):
+        return "a finding needs one quote per source"
+      problems = [check_quote(self.conn, s.document, s.page, q) for s, q in zip(record.sources, record.quotes)]
+      return "; ".join(p for p in problems if p)
+    if isinstance(record, Decision) and record.source is not None:
+      return check_quote(self.conn, record.source.document, record.source.page, record.quote)
+    return ""
+
+  def _insert_version(self, record_id: str, kind: str, version: int, record: AnyRecord) -> None:
+    """Stores one version and makes it the current one, in one transaction."""
+    fields = dataclasses.asdict(record)
+    source = getattr(record, "source", None) or (record.sources[0] if isinstance(record, Finding) else None)
+    wording = " ".join(str(fields.get(f, "")) for f in KINDS[kind][2])
+    work_item = record.item_id if isinstance(record, WorkItem) else getattr(record, "work_item", "")
+    with self.conn:
+      self.conn.execute("UPDATE records SET current = 0 WHERE id = ?", (record_id,))
+      cursor = self.conn.execute(
+          "INSERT INTO records (id, kind, version, current, work_item, status, source_document, source_page, clause,"
+          " quote, quote_checked, wording, fields) VALUES (?,?,?,1,?,?,?,?,?,?,?,?,?)",
+          (record_id, kind, version, work_item, getattr(record, "status", ""), source.document if source else "",
+           source.page if source else "", source.clause if source else "",
+           getattr(record, "quote", "") or " | ".join(getattr(record, "quotes", [])), int(source is not None),
+           wording, json.dumps(fields)))
+      if self.fts:
+        self.conn.execute("INSERT INTO records_fts (rowid, wording) VALUES (?,?)", (cursor.lastrowid, wording))
 
   # ------------------------------------------------------------------ looking things up
   def search(self, query: SearchQuery) -> list[SearchHit]:
     """Pages and records matching the words and filters, short, each with its id and source."""
-    raise NotImplementedError
+    hits: list[SearchHit] = []
+    if query.kind in ("", "page") and query.words:
+      hits += self._search_pages(query)
+    if query.kind in ("", "table") and query.words:
+      hits += self._search_tables(query)
+    if query.kind not in ("page", "table"):
+      hits += self._search_records(query)
+    return hits[:query.limit]
+
+  def _search_pages(self, query: SearchQuery) -> list[SearchHit]:
+    doc_filter, args = ("AND d.path LIKE ?", ["%" + query.document]) if query.document else ("", [])
+    if self.fts:
+      rows = self.conn.execute(
+          "SELECT p.id, p.location, p.heading, d.path, snippet(pages_fts, 1, '[', ']', ' ... ', 24) AS snip "
+          f"FROM pages_fts JOIN pages p ON p.id = pages_fts.rowid JOIN documents d ON d.id = p.document_id "
+          f"WHERE pages_fts MATCH ? {doc_filter} ORDER BY rank LIMIT ?",
+          [fts_terms(query.words), *args, query.limit]).fetchall()
+    else:
+      rows = self.conn.execute(
+          "SELECT p.id, p.location, p.heading, d.path, SUBSTR(p.text, 1, ?) AS snip FROM pages p "
+          f"JOIN documents d ON d.id = p.document_id WHERE p.text LIKE ? {doc_filter} LIMIT ?",
+          [SNIPPET_CHARS, "%" + query.words + "%", *args, query.limit]).fetchall()
+    return [SearchHit(item_id=f"page-{r['id']}", kind="page", title=r["heading"] or r["location"],
+                      snippet=r["snip"], source=f"{r['path']} {r['location']}") for r in rows]
+
+  def _search_tables(self, query: SearchQuery) -> list[SearchHit]:
+    rows = self.conn.execute(
+        "SELECT t.id, t.location, t.title, d.path FROM doc_tables t JOIN documents d ON d.id = t.document_id "
+        "WHERE t.title LIKE ? AND d.path LIKE ? LIMIT ?",
+        ("%" + query.words + "%", "%" + query.document, query.limit)).fetchall()
+    return [SearchHit(item_id=f"table-{r['id']}", kind="table", title=r["title"], snippet="",
+                      source=f"{r['path']} {r['location']}") for r in rows]
+
+  def _search_records(self, query: SearchQuery) -> list[SearchHit]:
+    # 1. The filters, as SQL.
+    where, args = ["r.current = 1"], []
+    for column, value in (("r.kind", query.kind), ("r.work_item", query.work_item), ("r.status", query.status),
+                          ("r.clause", query.clause)):
+      if value:
+        where.append(f"{column} = ?")
+        args.append(value)
+    if query.document:
+      where.append("r.source_document LIKE ?")
+      args.append("%" + query.document)
+
+    # 2. The words: full-text where available, else a scan.
+    if query.words and self.fts:
+      sql = ("SELECT r.* FROM records_fts JOIN records r ON r.row = records_fts.rowid "
+             f"WHERE records_fts MATCH ? AND {' AND '.join(where)} ORDER BY rank LIMIT ?")
+      args = [fts_terms(query.words), *args]
+    else:
+      if query.words:
+        where.append("r.wording LIKE ?")
+        args.append("%" + query.words + "%")
+      sql = f"SELECT r.* FROM records r WHERE {' AND '.join(where)} ORDER BY r.row LIMIT ?"
+    rows = self.conn.execute(sql, [*args, query.limit]).fetchall()
+    return [hit_from_record(r) for r in rows]
 
   def get(self, item_id: str) -> RecordView:
-    """One record (or page, or table) in full, with its source and history."""
-    raise NotImplementedError
+    """One record, page or table in full, with its source and history."""
+    # 1. A page or a table.
+    prefix, _, number = item_id.partition("-")
+    if prefix in ("page", "table") and number.isdigit():
+      table = "pages" if prefix == "page" else "doc_tables"
+      row = self.conn.execute(f"SELECT t.*, d.path FROM {table} t JOIN documents d ON d.id = t.document_id "
+                              "WHERE t.id = ?", (int(number),)).fetchone()
+      if not row:
+        raise KeyError(f"no {item_id}")
+      fields = {k: row[k] for k in row.keys() if k not in ("path",)}
+      return RecordView(item_id=item_id, kind=prefix, fields=fields, source=f"{row['path']} {row['location']}")
+
+    # 2. A record, with its earlier versions.
+    rows = self.conn.execute("SELECT * FROM records WHERE id = ? ORDER BY version", (item_id,)).fetchall()
+    if not rows:
+      raise KeyError(f"no {item_id}")
+    current = rows[-1]
+    return RecordView(item_id=item_id, kind=current["kind"], fields=json.loads(current["fields"]),
+                      source=source_text(current), quote_checked=bool(current["quote_checked"]),
+                      history=[{"version": r["version"], **json.loads(r["fields"])} for r in rows[:-1]])
 
   def list_records(self, query: SearchQuery) -> list[SearchHit]:
-    """Every record matching the filters (no words needed), as a short table. Named list_records, not list."""
-    raise NotImplementedError
+    """Every record matching the filters (words optional), as a short table."""
+    return self._search_records(query)
 
   def query(self, sql: str, limit: int) -> QueryResult:
     """Read-only SQL on a read-only connection; at most `limit` rows."""
-    raise NotImplementedError
+    path = os.path.join(self.folder, "memory.db")
+    reader = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+      cursor = reader.execute(sql)
+      rows = cursor.fetchmany(limit + 1)
+      columns = [c[0] for c in cursor.description or []]
+      return QueryResult(columns=columns, rows=[list(r) for r in rows[:limit]], capped=len(rows) > limit)
+    except sqlite3.Error as exc:
+      return QueryResult(columns=[], rows=[], error=str(exc))
+    finally:
+      reader.close()
 
   def schema_text(self) -> str:
-    """The tables and columns, described for the model (part of the fixed opening)."""
-    raise NotImplementedError
+    return schema.SCHEMA_TEXT
 
   # ------------------------------------------------------------------ the plan (a priority queue)
   def plan(self, change: PlanChange) -> PlanItem:
     """Adds, updates, reorders or blocks a plan item; gives back the item as it now is."""
-    raise NotImplementedError
+    fields = dict(change.fields)
+    with self.conn:
+      # 1. A new item.
+      if change.action == "add":
+        seq = self.conn.execute("SELECT COUNT(*) FROM plan_items").fetchone()[0] + 1
+        item_id = f"plan-{seq}"
+        self.conn.execute(
+            "INSERT INTO plan_items (id, seq, text, status, priority, depends_on, work_item, note) VALUES (?,?,?,?,?,?,?,?)",
+            (item_id, seq, fields.get("text", ""), fields.get("status", "pending"), int(fields.get("priority", 0)),
+             json.dumps(fields.get("depends_on", [])), fields.get("work_item", ""), fields.get("note", "")))
+      # 2. A change to an existing item.
+      else:
+        item_id = change.item_id
+        if not self.conn.execute("SELECT 1 FROM plan_items WHERE id = ?", (item_id,)).fetchone():
+          raise KeyError(f"no plan item {item_id}")
+        if change.action == "block":
+          fields["status"] = "blocked"
+        for column in ("text", "status", "priority", "work_item", "note"):
+          if column in fields:
+            self.conn.execute(f"UPDATE plan_items SET {column} = ? WHERE id = ?", (fields[column], item_id))
+        if "depends_on" in fields:
+          self.conn.execute("UPDATE plan_items SET depends_on = ? WHERE id = ?",
+                            (json.dumps(fields["depends_on"]), item_id))
+    return item_from_row(self.conn.execute("SELECT * FROM plan_items WHERE id = ?", (item_id,)).fetchone())
 
   def next_ready(self) -> PlanItem | None:
-    """The highest-priority item whose dependencies are done; open errors and failed hard requirements first."""
-    raise NotImplementedError
+    """Open errors and failed hard requirements first, then the highest-priority ready plan item."""
+    return next_ready(self.conn)
 
   # ------------------------------------------------------------------ what happened
   def log_action(self, action: ActionEntry) -> int:
-    raise NotImplementedError
+    with self.conn:
+      return self.conn.execute(
+          "INSERT INTO actions (step, call_id, tool, inputs_short, outcome, artifact_path, duration_s) "
+          "VALUES (?,?,?,?,?,?,?)", (action.step, action.call_id, action.tool, action.inputs_short, action.outcome,
+                                     action.artifact_path, action.duration_s)).lastrowid
 
   def log_error(self, error: ErrorEntry) -> int:
-    """Opens an error."""
-    raise NotImplementedError
+    with self.conn:
+      return self.conn.execute(
+          "INSERT INTO errors (step, tool, key, message, status, resolution) VALUES (?,?,?,?,?,?)",
+          (error.step, error.tool, error.key, error.message, error.status, error.resolution)).lastrowid
 
   def resolve_errors(self, tool: str, key: str, resolution: str) -> int:
-    """Closes the open errors of the same tool and step key (a later success); gives back how many were closed."""
-    raise NotImplementedError
+    """Closes the open errors of the same tool and key; gives back how many were closed."""
+    with self.conn:
+      return self.conn.execute("UPDATE errors SET status = 'resolved', resolution = ? WHERE tool = ? AND key = ? "
+                               "AND status = 'open'", (resolution, tool, key)).rowcount
 
   def log_app_action(self, action: AppAction) -> int:
-    raise NotImplementedError
+    with self.conn:
+      return self.conn.execute(
+          "INSERT INTO app_actions (app, action, target, content_short, step, result) VALUES (?,?,?,?,?,?)",
+          (action.app, action.action, action.target, action.content_short, action.step, action.result)).lastrowid
 
   def find_app_action(self, app: str, action: str, target: str, content: str) -> AppAction | None:
-    """An identical change already made through an app (so it is not repeated by mistake), or None."""
-    raise NotImplementedError
+    row = self.conn.execute("SELECT * FROM app_actions WHERE app = ? AND action = ? AND target = ? AND "
+                            "content_short = ? ORDER BY id LIMIT 1", (app, action, target, content)).fetchone()
+    if not row:
+      return None
+    return AppAction(app=row["app"], action=row["action"], target=row["target"], content_short=row["content_short"],
+                     step=row["step"], result=row["result"])
 
   def set_deliverable(self, deliverable: DeliverableEntry) -> None:
-    """Adds or replaces a deliverable's entry: its spec, status and latest check result."""
-    raise NotImplementedError
+    with self.conn:
+      self.conn.execute("INSERT OR REPLACE INTO deliverables (name, format, expected, status, check_result) "
+                        "VALUES (?,?,?,?,?)", (deliverable.name, deliverable.format, json.dumps(deliverable.expected),
+                                               deliverable.status, deliverable.check_result))
+
+  def deliverables(self) -> list[DeliverableEntry]:
+    """Every deliverable entry (deliverable preparation reads them)."""
+    return [DeliverableEntry(name=r["name"], format=r["format"], expected=json.loads(r["expected"] or "{}"),
+                             status=r["status"], check_result=r["check_result"] or "")
+            for r in self.conn.execute("SELECT * FROM deliverables ORDER BY name")]
 
   # ------------------------------------------------------------------ views and checkpoint
   def write_views(self, budget: dict) -> ViewFiles:
     """Regenerates state.json (at most 1,000 tokens) and summary.md (capped) from the tables."""
-    raise NotImplementedError
+    state, summary = views.state_json(self.conn, budget), views.summary_md(self.conn)
+    paths = os.path.join(self.folder, "state.json"), os.path.join(self.folder, "summary.md")
+    for path, text in zip(paths, (state, summary)):
+      write_atomically(path, text)
+    return ViewFiles(state_path=paths[0], summary_path=paths[1], state_tokens=len(state) // views.CHARS_PER_TOKEN,
+                     summary_tokens=len(summary) // views.CHARS_PER_TOKEN)
 
   def save_checkpoint(self, loop_state: dict) -> None:
-    """Writes checkpoint.json (via a temporary file swapped in) with what the loop needs to resume."""
-    raise NotImplementedError
+    write_atomically(os.path.join(self.folder, "checkpoint.json"), json.dumps(loop_state))
 
   def load_checkpoint(self) -> dict | None:
-    """The loop state saved by the last checkpoint, or None."""
-    raise NotImplementedError
+    path = os.path.join(self.folder, "checkpoint.json")
+    if not os.path.exists(path):
+      return None
+    with open(path, encoding="utf8") as f:
+      return json.load(f)
+
+  def export(self) -> dict[str, Any]:
+    """The records the model's scripts read (requirements, facts, work items), current versions only."""
+    out: dict[str, list] = {"requirements": [], "facts": [], "work_items": []}
+    for row in self.conn.execute("SELECT id, kind, fields FROM records WHERE current = 1 AND kind IN "
+                                 "('requirement', 'fact', 'work_item') ORDER BY row"):
+      key = {"requirement": "requirements", "fact": "facts", "work_item": "work_items"}[row["kind"]]
+      out[key].append({"id": row["id"], **json.loads(row["fields"])})
+    return out
+
+
+# ---------------------------------------------------------------------------------------------- helpers
+def fts_terms(words: str) -> str:
+  """The words as an FTS5 query: each one quoted (so "3-2.11" or "and" are searched as text), all required."""
+  return " ".join('"' + w.replace('"', '""') + '"' for w in words.split())
+
+
+def record_from_fields(kind: str, fields: dict[str, Any]) -> AnyRecord:
+  """A record entity from its stored fields (sources rebuilt as Source objects)."""
+  fields = dict(fields)
+  if isinstance(fields.get("source"), dict):
+    fields["source"] = Source(**fields["source"])
+  if "sources" in fields:
+    fields["sources"] = [Source(**s) if isinstance(s, dict) else s for s in fields["sources"]]
+  return KINDS[kind][0](**fields)
+
+
+def source_text(row: sqlite3.Row) -> str:
+  parts = [row["source_document"], row["source_page"], row["clause"]]
+  return " ".join(p for p in parts if p)
+
+
+def hit_from_record(row: sqlite3.Row) -> SearchHit:
+  return SearchHit(item_id=row["id"], kind=row["kind"], title=row["wording"][:SNIPPET_CHARS],
+                   snippet=(row["quote"] or "")[:SNIPPET_CHARS], source=source_text(row))
+
+
+def write_atomically(path: str, text: str) -> None:
+  """Writes to a temporary file, then swaps it in, so a crash never leaves a half-written file."""
+  temporary = path + ".tmp"
+  with open(temporary, "w", encoding="utf8") as f:
+    f.write(text)
+  os.replace(temporary, path)

@@ -1,0 +1,204 @@
+# Copyright 2026 Boopalan Jayaraman
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""PRD-5 acceptance tests for working memory, with no model and no harness (synthetic documents only)."""
+
+import asyncio
+import json
+import os
+import signal
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+from v6.memory import bridges
+from v6.memory.entities import (ActionEntry, AppAction, DeliverableEntry, Document, ErrorEntry, Fact, Finding,
+                                Page, PlanChange, Requirement, SearchQuery, Source, WorkItem)
+from v6.memory.memory import Memory
+from v6.tests.local_session import LocalSession
+
+TEXT = "3-2.11 Cable Pulling Tension. The maximum pulling tension shall not exceed 0.008 lb/cmil\nof conductor area."
+
+
+def memory_with_documents() -> tuple[Memory, str]:
+  folder = os.path.join(tempfile.mkdtemp(), "agent_mem")
+  memory = Memory.open(folder)
+  doc = memory.add_document(Document(path="criteria/ufc/UFC_3-501-01.pdf", kind="pdf", size=10, title="UFC"))
+  memory.add_page(Page(document_id=doc, location="p31", heading="3-2.11 Cable Pulling Tension", text=TEXT))
+  memory.add_page(Page(document_id=doc, location="p32", heading="3-2.12 Sidewall", text="Sidewall bearing 500 lb/ft."))
+  return memory, folder
+
+
+def requirement(quote: str, page: str = "31", item: str = "C03") -> Requirement:
+  return Requirement(rule="pulling tension limit", source=Source("UFC_3-501-01.pdf", page, "3-2.11"), quote=quote,
+                     work_item=item, value="0.008", unit="lb/cmil")
+
+
+class MemoryTest(unittest.TestCase):
+
+  def test_open_creates_and_reopens(self):
+    memory, folder = memory_with_documents()
+    memory.add_record(requirement("shall not exceed 0.008 lb/cmil"))
+    again = Memory.open(folder)
+    self.assertEqual(again.get("req-1").fields["value"], "0.008")
+
+  def test_a_quote_not_at_its_page_is_rejected_with_the_reason(self):
+    memory, _ = memory_with_documents()
+    ok = memory.add_record(requirement("shall not   exceed 0.008 lb/cmil of conductor area"))   # spacing ignored
+    self.assertTrue(ok.accepted)
+    wrong_page = memory.add_record(requirement("shall not exceed 0.008 lb/cmil", page="32"))
+    self.assertFalse(wrong_page.accepted)
+    self.assertIn("quote not found", wrong_page.reason)
+    no_doc = memory.add_record(Fact(name="x", value="1", source=Source("missing.pdf", "1"), quote="anything"))
+    self.assertIn("document not found", no_doc.reason)
+
+  def test_an_update_keeps_the_old_version(self):
+    memory, _ = memory_with_documents()
+    memory.add_record(requirement("shall not exceed 0.008 lb/cmil"))
+    self.assertTrue(memory.update_record("req-1", {"status": "met"}).accepted)
+    view = memory.get("req-1")
+    self.assertEqual((view.fields["status"], view.history[0]["status"], view.history[0]["version"]), ("met", "open", 1))
+    self.assertFalse(memory.update_record("req-1", {"quote": "not in the document"}).accepted)
+
+  def test_search_by_words_and_by_each_filter(self):
+    memory, _ = memory_with_documents()
+    memory.add_record(requirement("shall not exceed 0.008 lb/cmil", item="C03"))
+    memory.add_record(Fact(name="sidewall limit", value="500", unit="lb/ft", work_item="C05",
+                           source=Source("UFC_3-501-01.pdf", "p32"), quote="Sidewall bearing 500 lb/ft."))
+    kinds = {h.kind for h in memory.search(SearchQuery(words="pulling tension"))}
+    self.assertEqual(kinds, {"page", "requirement"})
+    self.assertEqual(memory.search(SearchQuery(words="3-2.11", kind="page"))[0].source,
+                     "criteria/ufc/UFC_3-501-01.pdf p31")
+    self.assertEqual([h.item_id for h in memory.search(SearchQuery(work_item="C05"))], ["fact-1"])
+    self.assertEqual([h.item_id for h in memory.search(SearchQuery(kind="requirement", status="open"))], ["req-1"])
+    self.assertEqual([h.item_id for h in memory.search(SearchQuery(clause="3-2.11"))], ["req-1"])
+    self.assertEqual([h.item_id for h in memory.list_records(SearchQuery(document="UFC_3-501-01.pdf"))],
+                     ["req-1", "fact-1"])
+
+  def test_query_reads_and_refuses_to_write(self):
+    memory, _ = memory_with_documents()
+    memory.add_record(requirement("shall not exceed 0.008 lb/cmil"))
+    rows = memory.query("SELECT id, json_extract(fields, '$.value') FROM requirements", 10)
+    self.assertEqual(rows.rows, [["req-1", "0.008"]])
+    self.assertIn("readonly", memory.query("DELETE FROM records", 10).error.replace(" ", ""))
+    self.assertTrue(memory.query("SELECT * FROM pages", 1).capped)
+
+  def test_the_plan_gives_the_right_next_item_and_errors_come_first(self):
+    memory, _ = memory_with_documents()
+    a = memory.plan(PlanChange("add", fields={"text": "extract rates", "priority": 1}))
+    b = memory.plan(PlanChange("add", fields={"text": "price C03", "priority": 5, "depends_on": [a.item_id]}))
+    memory.plan(PlanChange("add", fields={"text": "write report", "priority": 2}))
+    self.assertEqual(memory.next_ready().text, "write report")   # b waits for a; then priority 2 > 1
+    memory.plan(PlanChange("update", a.item_id, {"status": "done"}))
+    self.assertEqual(memory.next_ready().item_id, b.item_id)
+    memory.log_error(ErrorEntry(step=3, tool="run", key="python build.py", message="NameError"))
+    self.assertEqual(memory.next_ready().item_id, "error-1")
+    self.assertEqual(memory.resolve_errors("run", "python build.py", "fixed at step 4"), 1)
+    self.assertEqual(memory.next_ready().item_id, b.item_id)
+
+  def test_state_json_stays_under_1000_tokens_with_500_records_and_50_plan_items(self):
+    memory, _ = memory_with_documents()
+    for n in range(500):
+      memory.add_record(WorkItem(item_id=f"W{n:03d}", kind="circuit", note="x" * 40))
+    for n in range(50):
+      memory.plan(PlanChange("add", fields={"text": f"step {n} " + "y" * 60, "status": "in progress"}))
+    for n in range(30):
+      memory.log_error(ErrorEntry(step=n, tool="run", key=str(n), message="z" * 100))
+    views = memory.write_views({"calls": 40, "cost_usd": 1.2})
+    self.assertLessEqual(views.state_tokens, 1000)
+    with open(views.state_path) as f:
+      self.assertIn("next_ready", f.read())
+
+  def test_summary_is_capped(self):
+    memory, _ = memory_with_documents()
+    for n in range(300):
+      memory.log_action(ActionEntry(step=n, call_id=str(n), tool="run", inputs_short="python x.py " * 5, outcome="ok"))
+    views = memory.write_views({})
+    self.assertLessEqual(views.summary_tokens, 610)
+
+  def test_app_actions_and_deliverables(self):
+    memory, _ = memory_with_documents()
+    memory.log_app_action(AppAction(app="mail", action="send", target="a@x", content_short="RFI reply", step=4))
+    self.assertEqual(memory.find_app_action("mail", "send", "a@x", "RFI reply").step, 4)
+    self.assertIsNone(memory.find_app_action("mail", "send", "b@x", "RFI reply"))
+    memory.set_deliverable(DeliverableEntry(name="output/submission.zip", format="zip", status="built"))
+    self.assertEqual(memory.deliverables()[0].status, "built")
+
+  def test_findings_check_every_quote(self):
+    memory, _ = memory_with_documents()
+    finding = Finding(conflict="tension 0.008 vs 500", sources=[Source("UFC_3-501-01.pdf", "31"),
+                                                                Source("UFC_3-501-01.pdf", "32")],
+                      quotes=["0.008 lb/cmil", "Sidewall bearing 500 lb/ft"])
+    self.assertTrue(memory.add_record(finding).accepted)
+    finding.quotes[1] = "not there"
+    self.assertIn("quote not found", memory.add_record(finding).reason)
+
+  def test_a_checkpoint_restores_the_loop_state(self):
+    memory, folder = memory_with_documents()
+    memory.save_checkpoint({"step": 12, "conversation_file": "messages.jsonl"})
+    self.assertEqual(Memory.open(folder).load_checkpoint()["step"], 12)
+
+  def test_killing_the_process_mid_write_leaves_a_usable_database(self):
+    folder = os.path.join(tempfile.mkdtemp(), "agent_mem")
+    writer = ("import sys; sys.path.insert(0, sys.argv[2])\n"
+              "from v6.memory.memory import Memory\nfrom v6.memory.entities import WorkItem\n"
+              "m = Memory.open(sys.argv[1])\n"
+              "for n in range(100000): m.add_record(WorkItem(item_id=f'W{n}', note='x' * 2000))\n")
+    entry = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    proc = subprocess.Popen([sys.executable, "-c", writer, folder, entry])
+    time.sleep(1.5)
+    proc.send_signal(signal.SIGKILL)
+    proc.wait()
+    check = sqlite3.connect(os.path.join(folder, "memory.db")).execute("PRAGMA integrity_check").fetchone()[0]
+    self.assertEqual(check, "ok")
+    memory = Memory.open(folder)
+    self.assertGreater(len(memory.list_records(SearchQuery(kind="work_item", limit=5))), 0)
+
+  def test_nothing_is_written_outside_the_memory_folder(self):
+    memory, folder = memory_with_documents()
+    memory.add_record(requirement("shall not exceed 0.008 lb/cmil"))
+    memory.write_views({})
+    memory.save_checkpoint({})
+    parent = os.path.dirname(folder)
+    self.assertEqual(os.listdir(parent), ["agent_mem"])
+
+  def test_the_outbox_and_export_bridges(self):
+    memory, _ = memory_with_documents()
+    task_side = tempfile.mkdtemp()   # stands in for /tmp/agent_mem in the task container
+    session = LocalSession("x", task_side)
+
+    async def go():
+      helper = await bridges.install_helper(session, root=task_side)
+      script = (f"import sys; sys.path.insert(0, {os.path.dirname(helper)!r}); import agent_mem\n"
+                "agent_mem.note_fact('tension limit', 0.008, 'lb/cmil', 'UFC_3-501-01.pdf', '31', '0.008 lb/cmil')\n"
+                "agent_mem.note_fact('made up', 1, '', 'UFC_3-501-01.pdf', '31', 'not on that page')\n"
+                "agent_mem.note_calculation('max pull', 4210, 'lb', ['fact-1'], 'calc.py', 'pull')\n")
+      run = subprocess.run([sys.executable, "-c", script], env={**os.environ, "AGENT_MEM_DIR": task_side},
+                           capture_output=True, text=True, check=False)
+      self.assertEqual(run.returncode, 0, run.stderr)
+      results = await bridges.collect_outbox(memory, session, root=task_side)
+      await bridges.write_export(memory, session, root=task_side)
+      return results
+    results = asyncio.run(go())
+    self.assertEqual(sorted(r.accepted for r in results), [False, True, True])
+    self.assertEqual(os.listdir(os.path.join(task_side, "outbox")), [])
+    with open(os.path.join(task_side, "memory_export.json")) as f:
+      self.assertEqual(json.load(f)["facts"][0]["name"], "tension limit")
+
+
+if __name__ == "__main__":
+  unittest.main()
