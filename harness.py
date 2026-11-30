@@ -18,7 +18,8 @@
 - unset: the control harness (`control/harness.py`, plan-work-verify; Arm A);
 - `v3`: the task-graph harness (`v3/pipeline.py`);
 - `v4`: the staged pipeline (`v4/pipeline.py`);
-- `v5`: phases with a fresh-eyes review and rounds (`v5/orchestrator.py`).
+- `v5`: phases with a fresh-eyes review and rounds (`v5/orchestrator.py`);
+- `v6`: the control harness over v5's model layer, for cost tracking (`v6/harness.py`).
 
 Shared code lives in `common/`: the model settings and call helpers (`llm.py`), document extraction run in the task
 container (`engkit.py`), and the extraction helpers (`rulekit.py`).
@@ -41,5 +42,8 @@ async def solve(session):
   if HARNESS == "v5":
     from v5 import orchestrator
     return await orchestrator.solve(session)
+  if HARNESS == "v6":
+    from v6 import harness as v6
+    return await v6.solve(session)
   from control import harness as control
   return await control.solve(session)

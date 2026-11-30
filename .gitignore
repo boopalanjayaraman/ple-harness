@@ -8,3 +8,6 @@ runs/
 
 # Local docs: hold dataset-derived content (task briefs, acceptance criteria). Never committed; also kept out of the harness build.
 v5/docs/
+
+# v6 dev-run call trace switch: never committed, so a submitted entry can never turn the trace on (v6/call_trace.py).
+v6/dev_trace.json
