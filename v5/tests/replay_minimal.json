@@ -1,8 +1,12 @@
 [
-  {"label": "requirements", "tool_calls": [{"name": "finish", "arguments": {"summary": "test model: no requirements"}}]},
-  {"label": "conflicts", "tool_calls": [{"name": "finish", "arguments": {"summary": "test model: no conflicts"}}]},
-  {"label": "design", "tool_calls": [{"name": "finish", "arguments": {"summary": "test model: no design"}}]},
-  {"label": "produce", "tool_calls": [{"name": "check_deliverables", "arguments": {}},
+  {"phase": "requirements", "tool_calls": [{"name": "finish", "arguments": {"summary": "test model: no requirements"}}]},
+  {"phase": "requirements", "tool_calls": [{"name": "finish", "arguments": {"summary": "test model: no requirements"}}]},
+  {"phase": "requirements", "tool_calls": [{"name": "finish", "arguments": {"summary": "test model: no requirements"}}]},
+  {"phase": "conflicts", "tool_calls": [{"name": "finish", "arguments": {"summary": "test model: no conflicts"}}]},
+  {"phase": "design", "tool_calls": [{"name": "finish", "arguments": {"summary": "test model: no design"}}]},
+  {"phase": "produce", "tool_calls": [{"name": "check_deliverables", "arguments": {}},
                                       {"name": "finish", "arguments": {"summary": "test model: drafts only"}}]},
-  {"label": "review", "tool_calls": [{"name": "report_problems", "arguments": {"problems": []}}]}
+  {"phase": "produce", "tool_calls": [{"name": "finish", "arguments": {"summary": "test model: drafts only"}}]},
+  {"phase": "produce", "tool_calls": [{"name": "finish", "arguments": {"summary": "test model: drafts only"}}]},
+  {"phase": "review", "tool_calls": [{"name": "report_problems", "arguments": {"problems": []}}]}
 ]

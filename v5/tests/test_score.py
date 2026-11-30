@@ -64,6 +64,7 @@ class ScoreTest(unittest.TestCase):
     script = json.loads((ROOT / "v5" / "tests" / "replay_minimal.json").read_text())
     message, _, _, root, _ = test_run.run_task(script)
     self.assertIn("submission.zip", message)
+    self.assertIn("test model: drafts only", message)   # each phase got its own scripted answer
     self.assertTrue((pathlib.Path(root) / "output" / "submission.zip").exists())
 
 
