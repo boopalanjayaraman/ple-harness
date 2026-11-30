@@ -22,9 +22,9 @@
 Decisions:
   - Each task runs and is graded by the kit's own eval/run.py, one task at a time, so the scores mean what the
     competition's mean. The entry is copied the way the kit builds it, with only HARNESS=v5, the dev log
-    (V5_LOG_DIR), and the test model or the token limit changed.
-  - The spend limit is in dollars and is checked between tasks; each task also gets the rest of it as its token
-    limit, counted at the highest token price, so no task can overshoot it.
+    (V5_LOG_DIR), and the test model or the dollar limit changed.
+  - The spend limit is in dollars and is checked between tasks; each task also gets what is left of it as its own
+    limit (V5_USD_LIMIT, with V5_PRICES), which the harness checks after every call.
   - A task whose folder differs from the dataset's release.json is refused: the harness would see other files
     (for example, something left in an output folder), and its score would mean nothing.
   - The entry copy is made in a temporary folder outside every git repository: the kit lists an entry's files with
@@ -193,12 +193,13 @@ def main() -> int:
       summary["stopped"] = f"the spend limit was reached before {task}"
       break
 
-    # The entry for this task: v5, the dev log, and the test model or the token limit.
+    # The entry for this task: v5, the dev log, and the test model or the dollar limit.
     env = {"HARNESS": "v5", "V5_LOG_DIR": "/logs/agent/v5"}
     if args.model == "test":
       env.update(V5_MODEL="replay", V5_REPLAY_FILE="tests/replay_minimal.json")
-    if args.spend_limit:
-      env["V5_TOKEN_LIMIT"] = str(int(left / max(prices.values()) * 1e6))
+    if args.spend_limit:   # the harness stops this task once it has spent what is left
+      env["V5_USD_LIMIT"] = f"{left:.4f}"
+      env["V5_PRICES"] = args.prices
     entry = pathlib.Path(tempfile.mkdtemp(prefix="v5-entry-"))
     make_entry(entry, env)
 

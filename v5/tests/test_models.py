@@ -23,7 +23,7 @@ import os
 import tempfile
 import unittest
 
-from v5.entities import ModelRequest, ModelSettings, NoAnswer
+from v5.entities import ModelRequest, ModelSettings, NoAnswer, TokenPrices
 from v5.models import Models
 from v5.test_model import TestModel
 from v5.tests.local_session import LocalSession
@@ -74,12 +74,20 @@ class ModelsTest(unittest.TestCase):
     self.assertEqual(ask(models).no_answer, NoAnswer.TIME_UP)
     self.assertEqual(model.sent, [])
 
-  def test_the_cost_limit_stops_calls(self):
-    models, _, model, _, _ = make([{"text": "a", "usage": {"input": 80, "output": 30}}, {"text": "b"}],
-                                  token_limit=100)
+  def test_the_dollar_limit_stops_calls_with_each_token_type_priced(self):
+    # $1, $0.10 and $10 per million: the first call costs (600,000 - 400,000) x $1 + 400,000 x $0.10
+    # + 100,000 x $10, all per million = $0.20 + $0.04 + $1.00 = $1.24, past the $1 limit.
+    prices = TokenPrices(input=1.0, cached=0.1, output=10.0)
+    models, _, model, _, _ = make([{"text": "a", "usage": {"input": 600_000, "cached": 400_000, "output": 100_000}},
+                                   {"text": "b"}], usd_limit=1.0, prices=prices)
     self.assertTrue(ask(models).ok)
-    self.assertEqual(ask(models).no_answer, NoAnswer.BUDGET)
+    self.assertAlmostEqual(models.dollars_spent(), 1.24)
+    self.assertEqual(ask(models).no_answer, NoAnswer.BUDGET)   # the overshoot was the one call that started below
     self.assertEqual(len(model.sent), 1)
+
+  def test_a_dollar_limit_without_prices_is_refused(self):
+    with self.assertRaises(ValueError):
+      make([], usd_limit=5.0)
 
   def test_level_tools_images_and_cost_per_phase(self):
     models, _, model, _, _ = make([{"tool_calls": [{"name": "read", "arguments": {"path": "a.pdf"}}],
@@ -90,7 +98,7 @@ class ModelsTest(unittest.TestCase):
     self.assertEqual(model.sent[0]["reasoning_effort"], "low")
     ask(models, phase="q", level="high", images=[b"png"])
     self.assertTrue(model.sent[1]["messages"][-1]["content"][1]["image_url"]["url"].startswith("data:image/png"))
-    self.assertEqual((models.costs["p"].input_tokens, models.costs["q"].input_tokens, models.tokens_used()), (5, 7, 15))
+    self.assertEqual((models.costs["p"].input_tokens, models.costs["q"].input_tokens), (5, 7))
     with self.assertRaises(ValueError):
       ask(models, level="extreme")
 

@@ -21,7 +21,7 @@ import tempfile
 import unittest
 import zipfile
 
-from v5.entities import ModelSettings
+from v5.entities import ModelSettings, TokenPrices
 from v5.models import Models
 from v5.orchestrator import Orchestrator
 from v5.prepare import guess_deliverables
@@ -102,7 +102,7 @@ WORSE_ROUND_TWO = [
 ]
 
 
-def run_task(script, time_left=None, token_limit=0):
+def run_task(script, time_left=None, usd_limit=0.0):
   tmp = tempfile.mkdtemp()
   root = os.path.join(tmp, "task")
   for rel, text in FILES.items():
@@ -110,7 +110,8 @@ def run_task(script, time_left=None, token_limit=0):
     open(os.path.join(root, rel), "w").write(text)
   os.makedirs(os.path.join(root, "output"))
   session = LocalSession(INSTRUCTION, root, time_left)
-  models = Models(session, ModelSettings(log_dir=os.path.join(tmp, "logs"), token_limit=token_limit), TestModel(script))
+  settings = ModelSettings(log_dir=os.path.join(tmp, "logs"), usd_limit=usd_limit, prices=TokenPrices(input=1.0, output=1.0))
+  models = Models(session, settings, TestModel(script))
   orch = Orchestrator(session, models, RunState(session, work=os.path.join(tmp, "work")))
   return asyncio.run(orch.run()), session, orch, root, tmp
 
@@ -156,9 +157,10 @@ class RunTest(unittest.TestCase):
     self.assertIn("output/submission.zip", message)
 
   def test_at_the_cost_limit_the_best_version_is_handed_in(self):
-    # Every call costs 1,000 tokens; the limit (1,500) is passed in Requirements, so its next call is refused.
-    script = [dict(entry, usage={"input": 900, "output": 100}) for entry in ROUND_ONE]
-    message, session, orch, root, _ = run_task(script, token_limit=1500)
+    # At $1 per million tokens, every call costs $0.50; the $0.75 limit is passed in Requirements, so its next call
+    # is refused.
+    script = [dict(entry, usage={"input": 400_000, "output": 100_000}) for entry in ROUND_ONE]
+    message, session, orch, root, _ = run_task(script, usd_limit=0.75)
     self.assertTrue(orch.models.over_budget())
     self.assertEqual(sum(c.calls for c in orch.models.costs.values()), 3)   # 2 answered, then 1 refused: budget
     self.assertIn("no answer (budget)", " ".join(session.logs))
