@@ -22,8 +22,9 @@ One method, `Models.call(ModelRequest) -> ModelReply`. A call:
   5. after a rejection is not sent again (rejected): the same request would be refused again, and rejections
      count against the entry;
   6. when the conversation is too long, says so (too_long) instead of crashing, so the caller can shorten it;
-  7. is recorded: priced (each token type at its price), one usage report to the competition, one line of counts
-     in the local log, and added to its phase's totals.
+  7. is recorded: priced (each token type at its price, thinking counted as output), one usage report to the
+     competition, one line of counts in the local log (with the gateway's raw counts), and added to its phase's
+     totals.
 
 Decisions:
   - The cost limit is in US dollars. The spend is counted after every call, with each token type (uncached input,
@@ -133,10 +134,7 @@ class Models:
 
     # 7. The answer, read and recorded.
     reply = self._read_reply(response)
-    usage = response.get("usage") or {}
-    record.input_tokens = usage.get("prompt_tokens") or 0
-    record.output_tokens = usage.get("completion_tokens") or 0
-    record.cached_tokens = (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
+    self._read_usage(response.get("usage") or {}, record)
     record.answer_chars = len(reply.text)
     record.dollars = self.settings.prices.dollars(record.input_tokens, record.cached_tokens, record.output_tokens)
     return await self._finish(record, started, reply)
@@ -190,6 +188,28 @@ class Models:
       tool_calls.append(ToolCall(call["id"], function["name"], args, error))
     return ModelReply(message.get("content") or "", tool_calls, message)
 
+  @staticmethod
+  def _read_usage(usage: dict[str, Any], record: CallRecord) -> None:
+    """Reads the call's token counts into the record.
+
+    Thinking tokens are billed as output, so they are counted as output. Gateways report them in two ways: inside
+    completion_tokens (OpenAI's way, with the thinking part in completion_tokens_details), or apart from it, so
+    that only total_tokens includes them. Output is therefore the larger of completion_tokens and total minus
+    input: right either way.
+    """
+    # The counts exactly as sent (numbers only), kept in the local log to recompute the cost later.
+    record.raw_usage = _numbers_only(usage)
+
+    # Input: cached tokens are part of prompt_tokens.
+    record.input_tokens = usage.get("prompt_tokens") or 0
+    record.cached_tokens = (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
+
+    # Output, thinking included.
+    completion = usage.get("completion_tokens") or 0
+    total = usage.get("total_tokens") or 0
+    record.output_tokens = max(completion, total - record.input_tokens)
+    record.thinking_tokens = (usage.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0
+
   async def _finish(self, record: CallRecord, started: float, reply: ModelReply) -> ModelReply:
     """Adds the call to its phase's totals and logs it."""
     record.seconds = round(time.monotonic() - started, 1)
@@ -206,3 +226,14 @@ class Models:
   def over_budget(self) -> bool:
     """Whether the spend has reached the dollar limit (never, when there is no limit)."""
     return bool(self.settings.usd_limit) and self.dollars_spent() >= self.settings.usd_limit
+
+
+def _numbers_only(usage: dict[str, Any]) -> dict[str, Any]:
+  """The usage counts with anything that is not a number left out, so the log can never hold text."""
+  kept: dict[str, Any] = {}
+  for key, value in usage.items():
+    if isinstance(value, dict):
+      kept[key] = _numbers_only(value)
+    elif isinstance(value, (int, float)) and not isinstance(value, bool):
+      kept[key] = value
+  return kept

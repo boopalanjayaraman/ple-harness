@@ -20,7 +20,8 @@ the same way. A script is a list of entries; each call takes the first unused en
   {"text": "..."}                                            an answer in words
   {"tool_calls": [{"name": "read", "arguments": {...}}]}     tool calls
   {"error": {"status": 503}}                                 a failure (status null: a dropped connection)
-and optionally "usage": {"input": n, "cached": n, "output": n}. With no entry left, it answers with a short text,
+and optionally "usage": {"input": n, "cached": n, "output": n}, or "gateway_usage": the usage as a gateway sends
+it. With no entry left, it answers with a short text,
 which ends any tool loop.
 """
 
@@ -80,7 +81,9 @@ class TestModel:
           {"id": f"call{len(self.sent)}_{n}", "type": "function",
            "function": {"name": c["name"], "arguments": json.dumps(c.get("arguments", {}))}}
           for n, c in enumerate(entry["tool_calls"])]
+    # "gateway_usage" gives the usage exactly as a gateway would send it, to test how its counts are read.
     usage = entry.get("usage", {})
-    return {"choices": [{"message": message}],
-            "usage": {"prompt_tokens": usage.get("input", 0), "completion_tokens": usage.get("output", 0),
-                      "prompt_tokens_details": {"cached_tokens": usage.get("cached", 0)}}}
+    gateway_usage = entry.get("gateway_usage") or {
+        "prompt_tokens": usage.get("input", 0), "completion_tokens": usage.get("output", 0),
+        "prompt_tokens_details": {"cached_tokens": usage.get("cached", 0)}}
+    return {"choices": [{"message": message}], "usage": gateway_usage}

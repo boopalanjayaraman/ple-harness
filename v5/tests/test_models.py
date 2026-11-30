@@ -85,6 +85,20 @@ class ModelsTest(unittest.TestCase):
     self.assertEqual(ask(models).no_answer, NoAnswer.BUDGET)   # the overshoot was the one call that started below
     self.assertEqual(len(model.sent), 1)
 
+  def test_thinking_tokens_count_as_output_however_the_gateway_reports_them(self):
+    # Thinking inside completion_tokens (OpenAI's way), then thinking only in total_tokens (reported apart).
+    inside = {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150,
+              "completion_tokens_details": {"reasoning_tokens": 40}}
+    apart = {"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 150, "model": "not-a-number"}
+    models, session, _, _, folder = make([{"text": "a", "gateway_usage": inside}, {"text": "b", "gateway_usage": apart}],
+                                         log_dir="logs")
+    ask(models)
+    ask(models)
+    self.assertEqual([u[2] for u in session.usages], [50, 50])   # both report 50 output tokens
+    rows = [json.loads(line) for line in open(os.path.join(folder, "logs", "models.jsonl"))]
+    self.assertEqual(rows[0]["thinking_tokens"], 40)
+    self.assertEqual(rows[1]["raw_usage"], {"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 150})
+
   def test_a_dollar_limit_without_prices_is_refused(self):
     with self.assertRaises(ValueError):
       make([], usd_limit=5.0)
