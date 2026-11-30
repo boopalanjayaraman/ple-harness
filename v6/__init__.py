@@ -12,19 +12,21 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Harness v6 (self-contained: it uses nothing outside this folder): the control harness (plan, work, check),
-unchanged, over v5's model access layer, for cost tracking: dollars counted after every call with thinking counted as
-output, a dollar limit, and the raw token counts in the local log.
+"""Harness v6, being rebuilt (self-contained: it uses nothing outside this folder, and never imports from v5).
+
+The control-harness copy that was here is kept at the git tag v6-control-copy. What is here now are starting points:
 
 | file              | holds |
 |-------------------|-------|
-| harness.py        | the control harness: planner, worker, verifier and fix rounds (`solve`) |
 | models.py         | the model access layer (from v5): `Models.call(ModelRequest) -> ModelReply` |
 | model_logger.py   | the model layer's logging (from v5): usage reports, the local counts log |
 | test_model.py     | the test model (from v5): prepared answers, no network |
-| call_trace.py     | dev runs only: every call's full request and reply, for the run log viewer (run-log-viewer/FORMAT.md) |
+| call_trace.py     | dev runs only: every call's full request and reply (run-log-viewer/FORMAT.md) |
 | entities/         | the model layer's data types, one per file |
-| replay_free.json  | the test model's answers for a free run |
-| devtools/         | run on our machine only: score.py (local scoring), upload_langfuse.py (send dev-run traces to Langfuse) |
-| tests/            | offline tests with the test model |
+| session.py        | the platform's session, typed (from v5) |
+| engkit.py         | the document index, search and text extractor, run in the task container (from v5) |
+| devtools/         | run on our machine only: score.py (v6's copy of the scoring tool; the shared one is devtools/score.py at the top), upload_langfuse.py (send dev-run traces to Langfuse) |
+| tests/            | local_session.py: a stand-in session for offline tests |
+
+There is no `solve` yet: HARNESS=v6 does not run until the new build adds one.
 """

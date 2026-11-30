@@ -1,8 +1,0 @@
-[
-  {"phase": "plan", "text": "test model: plan"},
-  {"phase": "work", "tool_calls": [{"name": "bash", "arguments": {"command": "ls"}}]},
-  {"phase": "work", "text": "test model: work summary"},
-  {"phase": "check", "text": "1. test model: a gap to fix"},
-  {"phase": "fix", "text": "test model: fixed summary"},
-  {"phase": "check", "text": "PASS"}
-]
