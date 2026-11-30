@@ -31,6 +31,7 @@ class ModelRequest:
   level: str                        # how hard the model thinks: low, medium or high
   tools: list[dict[str, Any]] = field(default_factory=list)   # tools the model may call (none: it answers in words)
   tool_choice: str = ""             # "none": the tools stay listed, but the model must answer in words (wrap-up)
+  call_id: str = ""                 # the run log's id for this call, made by the loop (links context builds and tools)
 
   def check(self) -> None:
     """Raises ValueError for a request the model layer must not send. Every call states its thinking level."""

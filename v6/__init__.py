@@ -27,7 +27,6 @@ from v5. The control-harness copy that was here is kept at the git tag v6-contro
 | models.py         | the model access layer (PRD-1, from v5): `Models.call(ModelRequest) -> ModelReply` |
 | model_logger.py   | the model layer's logging (from v5): usage reports, the local counts log |
 | test_model.py     | the test model (from v5): prepared answers, no network |
-| call_trace.py     | the earlier dev-run trace; replaced by runlog/ in step 2 |
 | entities/         | the model layer's data types, one per file |
 | session.py        | the platform's session, typed (from v5) |
 | engkit.py         | v5's document index, search and text extractor (a starting point for intake) |

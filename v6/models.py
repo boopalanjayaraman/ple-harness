@@ -45,9 +45,10 @@ import re
 import time
 from typing import Any
 
-from .call_trace import now
 from .entities import CallRecord, ModelReply, ModelRequest, ModelSettings, NoAnswer, PhaseCost, ToolCall
 from .model_logger import ModelLogger
+from .runlog import entities as runlog_entities
+from .runlog.writer import now
 from .test_model import TestModel
 
 RETRY_WAITS = (2, 5, 15, 30, 60, 120)   # seconds between tries; after the last, keep waiting 120 s while time is left
@@ -76,11 +77,11 @@ class LiveModel:
 class Models:
 
   def __init__(self, session: Any, settings: ModelSettings | None = None, model: Any = None,
-               sleep: Any = asyncio.sleep, trace: Any = None):
+               sleep: Any = asyncio.sleep, run_log: Any = None):
     self.session = session
     self.settings = settings or ModelSettings.from_env()
     self.logger = ModelLogger(session, self.settings.model, self.settings.log_dir)
-    self.trace = trace   # the dev-run call log (call_trace.CallTrace), or None: off in a submitted entry
+    self.run_log = run_log   # the run log (runlog.writer.RunLog): numbers always, content only in dev runs
     self.sleep = sleep   # replaced in tests, so retries do not really wait
     self.costs: dict[str, PhaseCost] = {}   # per phase
     if self.settings.usd_limit and not self.settings.prices.is_set():
@@ -217,14 +218,26 @@ class Models:
 
   async def _finish(self, request: ModelRequest, record: CallRecord, started: float, started_at: str,
                     reply: ModelReply) -> ModelReply:
-    """Adds the call to its phase's totals and logs it (and, in a dev run, to the call trace)."""
+    """Adds the call to its phase's totals and logs it: the usage report and local counts, and the run log."""
     record.seconds = round(time.monotonic() - started, 1)
     record.outcome = reply.no_answer or "ok"
     self.costs.setdefault(record.phase, PhaseCost()).add(record)
     await self.logger.call_done(record)
-    if self.trace:
-      await self.trace.call(request, reply, record, started_at, now())
+    if self.run_log:
+      await self._log_call(request, reply, record, started_at)
     return reply
+
+  async def _log_call(self, request: ModelRequest, reply: ModelReply, record: CallRecord, started_at: str) -> None:
+    """One model_call record (the writer keeps the content out of a submission's log)."""
+    call = runlog_entities.ModelCall(
+        call_id=request.call_id, seq=0, role=request.phase, purpose=request.label, start_time=started_at,
+        end_time=now(), duration_s=record.seconds, input_tokens=record.input_tokens,
+        cached_tokens=record.cached_tokens, output_tokens=record.output_tokens,
+        thinking_tokens=record.thinking_tokens, cost_usd=record.dollars, retries=record.retries,
+        outcome=record.outcome, raw_usage=record.raw_usage,
+        reply={"text": reply.text, "finish_reason": reply.finish_reason,
+               "tool_calls": [{"id": c.id, "name": c.name, "arguments": c.args} for c in reply.tool_calls]})
+    await self.run_log.model_call(call, messages=request.to_messages(), tools=request.tools)
 
   # ------------------------------------------------------------------------------------------ cost
   def dollars_spent(self) -> float:

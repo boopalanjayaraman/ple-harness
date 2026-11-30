@@ -26,7 +26,7 @@ Decisions:
   - Each task runs and is graded by the kit's own eval/run.py, one task at a time, so the scores mean what the
     competition's mean. The entry is copied the way the kit builds it, with only HARNESS=<version>, the dev log
     (<VERSION>_LOG_DIR), the dev-run call trace switch (<version>/dev_trace.json, for a version that has
-    call_trace.py), and the test model or the dollar limit changed.
+    runlog/ or call_trace.py), and the test model or the dollar limit changed.
   - The spend limit is in dollars and is checked between tasks; each task also gets what is left of it as its own
     limit (<VERSION>_USD_LIMIT, with <VERSION>_PRICES), which the harness checks after every call.
   - A task whose folder differs from the dataset's release.json is refused: the harness would see other files
@@ -215,8 +215,8 @@ def main() -> int:
       env[prefix + "PRICES"] = args.prices
     entry = pathlib.Path(tempfile.mkdtemp(prefix=f"{version}-entry-"))
     make_entry(entry, env)
-    # The dev-run call trace, for a version that has one: on only with this file, which git ignores.
-    if (entry / version / "call_trace.py").exists():
+    # Dev-run content in the run log, for a version that has one: on only with this file, which git ignores.
+    if (entry / version / "runlog" / "writer.py").exists() or (entry / version / "call_trace.py").exists():
       (entry / version / "dev_trace.json").write_text(json.dumps({"dir": f"/logs/agent/{version}"}))
 
     # Run and grade it with the kit.
