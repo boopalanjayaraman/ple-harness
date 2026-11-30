@@ -22,6 +22,11 @@ Decisions:
   - One writer: this object holds the only writing connection, and every write is one transaction, so a crash
     never leaves a half-written database. The query tool gets its own read-only connection.
   - Nothing is written outside the memory folder (/tmp/agent_mem/ in a run).
+  - Precedence is a flag on each document (status, rank, basis), recorded as a `precedence` record (so it has a
+    source check and history) and applied to the document. Recording from a superseded document, or a fact or
+    requirement already recorded from a better-ranked document (same fact name, or same requirement clause), comes back
+    as a warning the model must confirm. Two facts with the same name and different values from different documents
+    open a finding and a plan item, resolved by rank when both documents have one.
 """
 
 from __future__ import annotations
@@ -34,19 +39,23 @@ from typing import Any
 
 from . import schema, views
 from .entities import (ActionEntry, AppAction, Calculation, Decision, DeliverableEntry, DocTable, Document,
-                       ErrorEntry, Fact, Finding, GeometryItem, ImageEntry, Page, PlanChange, PlanItem, QueryResult,
-                       RecordResult, RecordView, Requirement, SearchHit, SearchQuery, Source, ViewFiles, WorkItem)
+                       ErrorEntry, Fact, Finding, GeometryItem, ImageEntry, Page, PlanChange, PlanItem, Precedence,
+                       QueryResult, RecordResult, RecordView, Requirement, SearchHit, SearchQuery, Source, ViewFiles,
+                       WorkItem)
 from .plan import item_from_row, next_ready
-from .source_check import check_quote
+from .source_check import check_quote, find_document
 
-AnyRecord = Requirement | Fact | Finding | Decision | Calculation | WorkItem
+AnyRecord = Requirement | Fact | Finding | Decision | Calculation | WorkItem | Precedence
 # Record kinds: class, id prefix, and the fields whose words are searched.
 KINDS = {"requirement": (Requirement, "req", ("rule", "value", "unit", "condition")),
          "fact": (Fact, "fact", ("name", "value", "unit")),
          "finding": (Finding, "find", ("conflict", "decision", "reason")),
          "decision": (Decision, "dec", ("question", "choice", "reason")),
          "calculation": (Calculation, "calc", ("name", "result", "unit")),
-         "work_item": (WorkItem, "item", ("item_id", "kind", "note"))}
+         "work_item": (WorkItem, "item", ("item_id", "kind", "note")),
+         "precedence": (Precedence, "prec", ("document", "status"))}
+PRECEDENCE_STATUSES = ("governing", "current", "superseded", "unknown")
+CONFLICT_PRIORITY = 90   # a plan item for conflicting values ranks above ordinary plan items
 KIND_OF = {cls: kind for kind, (cls, _, _) in KINDS.items()}
 SNIPPET_CHARS = 160
 
@@ -83,10 +92,11 @@ class Memory:
   def add_document(self, document: Document) -> int:
     with self.conn:
       cursor = self.conn.execute(
-          "INSERT INTO documents (path, kind, size, title, revision, date, status, pages, extraction, sha256, details)"
-          " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+          "INSERT INTO documents (path, kind, size, title, revision, date, status, pages, extraction, sha256, details,"
+          " intake_flag, rank) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
           (document.path, document.kind, document.size, document.title, document.revision, document.date,
-           document.status, document.pages, document.extraction, document.sha256, json.dumps(document.details)))
+           document.status, document.pages, document.extraction, document.sha256, json.dumps(document.details),
+           document.intake_flag, document.rank))
     return cursor.lastrowid
 
   def add_page(self, page: Page) -> int:
@@ -124,23 +134,31 @@ class Memory:
     row = self.conn.execute("SELECT * FROM documents WHERE path = ?", (path,)).fetchone()
     if not row:
       return None
-    fields = {k: row[k] for k in row.keys() if k not in ("id", "details")}
+    fields = {k: row[k] for k in row.keys() if k in Document.__dataclass_fields__ and k != "details"}
     return Document(**fields, details=json.loads(row["details"] or "{}"))
 
   # ------------------------------------------------------------------ records (written through the tools)
-  def add_record(self, record: AnyRecord) -> RecordResult:
-    """Adds a record after the source check; gives back its id, or a rejection with the reason."""
+  def add_record(self, record: AnyRecord, confirmed: bool = False) -> RecordResult:
+    """Adds a record after the source check (and, unless confirmed, the precedence warning); gives back its id, or a
+    rejection with the reason or the warning to confirm."""
+    # 1. Checked: its sources, then precedence.
     kind = KIND_OF[type(record)]
     reason = self._source_problem(record)
     if reason:
       return RecordResult(accepted=False, reason=reason)
+    warning = "" if confirmed else self._precedence_warning(record)
+    if warning:
+      return RecordResult(accepted=False, warning=warning,
+                          reason=f"{warning}; record it again with confirm = true to keep it")
+
+    # 2. Stored, then what follows from it.
     prefix = KINDS[kind][1]
     count = self.conn.execute("SELECT COUNT(DISTINCT id) FROM records WHERE kind = ?", (kind,)).fetchone()[0]
     record_id = f"{prefix}-{count + 1}"
     self._insert_version(record_id, kind, 1, record)
-    return RecordResult(accepted=True, record_id=record_id)
+    return RecordResult(accepted=True, record_id=record_id, notes=self._after_record(record_id, record))
 
-  def update_record(self, record_id: str, changes: dict) -> RecordResult:
+  def update_record(self, record_id: str, changes: dict, confirmed: bool = False) -> RecordResult:
     """A new version with the changed fields, source-checked again; the old version is kept as history."""
     # 1. The current version, with the changes applied.
     row = self.conn.execute("SELECT kind, version, fields FROM records WHERE id = ? AND current = 1",
@@ -152,12 +170,16 @@ class Memory:
     except TypeError as exc:
       return RecordResult(accepted=False, reason=f"bad fields for a {row['kind']}: {exc}")
 
-    # 2. Checked, then stored as the next version.
+    # 2. Checked, then stored as the next version, then what follows from it.
     reason = self._source_problem(record)
     if reason:
       return RecordResult(accepted=False, reason=reason)
+    warning = "" if confirmed else self._precedence_warning(record)
+    if warning:
+      return RecordResult(accepted=False, warning=warning,
+                          reason=f"{warning}; record it again with confirm = true to keep it")
     self._insert_version(record_id, row["kind"], row["version"] + 1, record)
-    return RecordResult(accepted=True, record_id=record_id)
+    return RecordResult(accepted=True, record_id=record_id, notes=self._after_record(record_id, record))
 
   def _source_problem(self, record: AnyRecord) -> str:
     """"" when the record's quotes are at their sources (or it needs none); else the reason."""
@@ -170,14 +192,128 @@ class Memory:
       return "; ".join(p for p in problems if p)
     if isinstance(record, Decision) and record.source is not None:
       return check_quote(self.conn, record.source.document, record.source.page, record.quote)
+    if isinstance(record, Precedence):
+      if record.status not in PRECEDENCE_STATUSES:
+        return f"status must be one of {', '.join(PRECEDENCE_STATUSES)}"
+      if record.status in ("governing", "current") and not (isinstance(record.rank, int) and record.rank >= 1):
+        return "a governing or current document needs a rank (1 = highest)"
+      doc_id, reason = find_document(self.conn, record.document)
+      if doc_id is None:
+        return reason
+      return check_quote(self.conn, record.source.document, record.source.page, record.quote)
     return ""
+
+  # ------------------------------------------------------------------ precedence
+  def _document_standing(self, document: str) -> sqlite3.Row | None:
+    """A cited document's path, status and rank (None when it is not known)."""
+    doc_id, _ = find_document(self.conn, document)
+    if doc_id is None:
+      return None
+    return self.conn.execute("SELECT path, status, rank FROM documents WHERE id = ?", (doc_id,)).fetchone()
+
+  def _precedence_warning(self, record: AnyRecord) -> str:
+    """Why recording this needs a confirmation: its source is superseded, or the same fact name (or requirement
+    clause) is already recorded from a better-ranked document. "" when none."""
+    if not isinstance(record, (Requirement, Fact, Decision)) or getattr(record, "source", None) is None:
+      return ""
+    standing = self._document_standing(record.source.document)
+    if standing is None:
+      return ""
+    # 1. A superseded source.
+    if standing["status"] == "superseded":
+      return f"{standing['path']} is marked superseded"
+    # 2. The same thing already recorded from a better-ranked document.
+    if standing["rank"] is None:
+      return ""
+    if isinstance(record, Fact):
+      same = ("SELECT r.id, d.path, d.rank FROM records r JOIN documents d ON d.path = r.source_document OR "
+              "d.path LIKE '%/' || r.source_document WHERE r.kind = 'fact' AND r.current = 1 AND "
+              "LOWER(json_extract(r.fields, '$.name')) = LOWER(?) AND d.rank < ?")
+      args = (record.name.strip(), standing["rank"])
+    elif isinstance(record, Requirement) and record.source.clause:
+      same = ("SELECT r.id, d.path, d.rank FROM records r JOIN documents d ON d.path = r.source_document OR "
+              "d.path LIKE '%/' || r.source_document WHERE r.kind = 'requirement' AND r.current = 1 AND "
+              "r.clause = ? AND d.rank < ?")
+      args = (record.source.clause, standing["rank"])
+    else:
+      return ""
+    better = self.conn.execute(same, args).fetchone()
+    if better:
+      return (f"{better['id']} already records this from {better['path']} (rank {better['rank']}), which ranks above "
+              f"{standing['path']} (rank {standing['rank']})")
+    return ""
+
+  def _after_record(self, record_id: str, record: AnyRecord) -> list[str]:
+    """What follows from a stored record: a precedence applied to its document; a conflicting fact found."""
+    if isinstance(record, Precedence):
+      doc_id, _ = find_document(self.conn, record.document)
+      basis = {"document": record.source.document, "page": record.source.page, "clause": record.source.clause,
+               "quote": record.quote}
+      with self.conn:
+        self.conn.execute("UPDATE documents SET status = ?, rank = ?, basis = ? WHERE id = ?",
+                          (record.status, record.rank, json.dumps(basis), doc_id))
+      return []
+    if isinstance(record, Fact):
+      return self._fact_conflicts(record_id, record)
+    return []
+
+  def _fact_conflicts(self, record_id: str, fact: Fact) -> list[str]:
+    """Facts with the same name and a different value from another document: a finding and a plan item each,
+    resolved by rank when both documents have one."""
+    notes = []
+    rows = self.conn.execute(
+        "SELECT id, fields FROM records WHERE kind = 'fact' AND current = 1 AND id != ? AND "
+        "LOWER(json_extract(fields, '$.name')) = LOWER(?)", (record_id, fact.name.strip())).fetchall()
+    for row in rows:
+      other = record_from_fields("fact", json.loads(row["fields"]))
+      if str(other.value).strip() == str(fact.value).strip() or other.source.document == fact.source.document:
+        continue
+      # 1. Resolved by rank, when both documents have one.
+      mine, theirs = self._document_standing(fact.source.document), self._document_standing(other.source.document)
+      if mine and theirs and mine["rank"] and theirs["rank"]:
+        winner, loser = (fact, other) if mine["rank"] < theirs["rank"] else (other, fact)
+        best = min(mine["rank"], theirs["rank"])
+        decision = f"use {winner.value} from {winner.source.document} (rank {best})"
+        reason = f"precedence: {winner.source.document} ranks above {loser.source.document}"
+      else:
+        decision, reason = "", "precedence is not set for both documents"
+
+      # 2. A finding and a plan item.
+      conflict = (f"fact '{fact.name}': {fact.value} ({fact.source.document}) vs {other.value} "
+                  f"({other.source.document})")
+      finding = self.add_record(Finding(conflict=conflict, sources=[fact.source, other.source],
+                                        quotes=[fact.quote, other.quote], decision=decision, reason=reason),
+                                confirmed=True)
+      item = self.plan(PlanChange("add", fields={"priority": CONFLICT_PRIORITY, "text": f"Conflicting values, "
+                                  f"{finding.record_id}: {conflict}. " + (f"By rank: {decision}; apply it." if decision
+                                  else "Set precedence for both documents, then decide.")}))
+      notes.append(f"conflict with {row['id']}: {finding.record_id} and {item.item_id} opened"
+                   + (f" ({decision})" if decision else ""))
+    return notes
+
+  def precedence_settled(self) -> bool:
+    """Whether a document is marked governing, or a decision records that precedence could not be determined (a
+    decision whose question mentions precedence)."""
+    governing = self.conn.execute("SELECT 1 FROM documents WHERE status = 'governing' LIMIT 1").fetchone()
+    decided = self.conn.execute("SELECT 1 FROM records WHERE kind = 'decision' AND current = 1 AND "
+                                "LOWER(json_extract(fields, '$.question')) LIKE '%precedence%' LIMIT 1").fetchone()
+    return bool(governing or decided)
+
+  def snapshot(self, path: str) -> None:
+    """A consistent copy of the database at `path` (SQLite's backup), safe while this memory is open."""
+    target = sqlite3.connect(path)
+    with target:
+      self.conn.backup(target)
+    target.close()
 
   def _insert_version(self, record_id: str, kind: str, version: int, record: AnyRecord) -> None:
     """Stores one version and makes it the current one, in one transaction."""
     fields = dataclasses.asdict(record)
     source = getattr(record, "source", None) or (record.sources[0] if isinstance(record, Finding) else None)
+    # A precedence record is about its document: that is its "work item" for filtering.
     wording = " ".join(str(fields.get(f, "")) for f in KINDS[kind][2])
-    work_item = record.item_id if isinstance(record, WorkItem) else getattr(record, "work_item", "")
+    work_item = record.item_id if isinstance(record, WorkItem) else (
+        record.document if isinstance(record, Precedence) else getattr(record, "work_item", ""))
     with self.conn:
       self.conn.execute("UPDATE records SET current = 0 WHERE id = ?", (record_id,))
       cursor = self.conn.execute(
@@ -206,17 +342,18 @@ class Memory:
     doc_filter, args = ("AND d.path LIKE ?", ["%" + query.document]) if query.document else ("", [])
     if self.fts:
       rows = self.conn.execute(
-          "SELECT p.id, p.location, p.heading, d.path, snippet(pages_fts, 1, '[', ']', ' ... ', 24) AS snip "
+          "SELECT p.id, p.location, p.heading, d.path, d.status, d.rank, "
+          "snippet(pages_fts, 1, '[', ']', ' ... ', 24) AS snip "
           f"FROM pages_fts JOIN pages p ON p.id = pages_fts.rowid JOIN documents d ON d.id = p.document_id "
-          f"WHERE pages_fts MATCH ? {doc_filter} ORDER BY rank LIMIT ?",
+          f"WHERE pages_fts MATCH ? {doc_filter} ORDER BY {GOVERNING_FIRST}, pages_fts.rank LIMIT ?",
           [fts_terms(query.words), *args, query.limit]).fetchall()
     else:
       rows = self.conn.execute(
-          "SELECT p.id, p.location, p.heading, d.path, SUBSTR(p.text, 1, ?) AS snip FROM pages p "
-          f"JOIN documents d ON d.id = p.document_id WHERE p.text LIKE ? {doc_filter} LIMIT ?",
-          [SNIPPET_CHARS, "%" + query.words + "%", *args, query.limit]).fetchall()
+          "SELECT p.id, p.location, p.heading, d.path, d.status, d.rank, SUBSTR(p.text, 1, ?) AS snip FROM pages p "
+          f"JOIN documents d ON d.id = p.document_id WHERE p.text LIKE ? {doc_filter} ORDER BY {GOVERNING_FIRST} "
+          "LIMIT ?", [SNIPPET_CHARS, "%" + query.words + "%", *args, query.limit]).fetchall()
     return [SearchHit(item_id=f"page-{r['id']}", kind="page", title=r["heading"] or r["location"],
-                      snippet=r["snip"], source=f"{r['path']} {r['location']}") for r in rows]
+                      snippet=r["snip"], source=f"{r['path']} {r['location']}{standing_label(r)}") for r in rows]
 
   def _search_tables(self, query: SearchQuery) -> list[SearchHit]:
     rows = self.conn.execute(
@@ -239,15 +376,18 @@ class Memory:
       args.append("%" + query.document)
 
     # 2. The words: full-text where available, else a scan.
+    joined = ("LEFT JOIN documents d ON d.id = (SELECT id FROM documents WHERE path = r.source_document OR "
+              "path LIKE '%/' || r.source_document LIMIT 1)")
     if query.words and self.fts:
-      sql = ("SELECT r.* FROM records_fts JOIN records r ON r.row = records_fts.rowid "
-             f"WHERE records_fts MATCH ? AND {' AND '.join(where)} ORDER BY rank LIMIT ?")
+      sql = (f"SELECT r.*, d.status, d.rank FROM records_fts JOIN records r ON r.row = records_fts.rowid {joined} "
+             f"WHERE records_fts MATCH ? AND {' AND '.join(where)} ORDER BY {GOVERNING_FIRST}, records_fts.rank LIMIT ?")
       args = [fts_terms(query.words), *args]
     else:
       if query.words:
         where.append("r.wording LIKE ?")
         args.append("%" + query.words + "%")
-      sql = f"SELECT r.* FROM records r WHERE {' AND '.join(where)} ORDER BY r.row LIMIT ?"
+      sql = (f"SELECT r.*, d.status, d.rank FROM records r {joined} WHERE {' AND '.join(where)} "
+             f"ORDER BY {GOVERNING_FIRST}, r.row LIMIT ?")
     rows = self.conn.execute(sql, [*args, query.limit]).fetchall()
     return [hit_from_record(r) for r in rows]
 
@@ -415,6 +555,8 @@ def record_from_fields(kind: str, fields: dict[str, Any]) -> AnyRecord:
     fields["source"] = Source(**fields["source"])
   if "sources" in fields:
     fields["sources"] = [Source(**s) if isinstance(s, dict) else s for s in fields["sources"]]
+  if kind == "decision" and fields.get("source") is None:
+    fields["source"] = None
   return KINDS[kind][0](**fields)
 
 
@@ -423,9 +565,20 @@ def source_text(row: sqlite3.Row) -> str:
   return " ".join(p for p in parts if p)
 
 
+# Search order: governing documents first, then by rank (unranked last), superseded documents at the end.
+GOVERNING_FIRST = ("CASE d.status WHEN 'governing' THEN 0 WHEN 'superseded' THEN 2 ELSE 1 END, "
+                   "COALESCE(d.rank, 999)")
+
+
+def standing_label(row: sqlite3.Row) -> str:
+  """" [GOVERNING]" or " [SUPERSEDED]" after a hit's source, so the model sees it at a glance; "" otherwise."""
+  status = row["status"] if "status" in row.keys() else ""
+  return f" [{status.upper()}]" if status in ("governing", "superseded") else ""
+
+
 def hit_from_record(row: sqlite3.Row) -> SearchHit:
   return SearchHit(item_id=row["id"], kind=row["kind"], title=row["wording"][:SNIPPET_CHARS],
-                   snippet=(row["quote"] or "")[:SNIPPET_CHARS], source=source_text(row))
+                   snippet=(row["quote"] or "")[:SNIPPET_CHARS], source=source_text(row) + standing_label(row))
 
 
 def write_atomically(path: str, text: str) -> None:

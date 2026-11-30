@@ -12,8 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The `record` tool: add or update a requirement, fact, finding, decision, calculation, work item, or deliverable
-entry, with its source; working memory checks each quote at its cited page.
+"""The `record` tool: add or update a requirement, fact, finding, decision, calculation, work item, precedence, or
+deliverable entry, with its source; working memory checks each quote at its cited page.
+
+A record from a superseded or lower-ranked document comes back as a warning; the model keeps it by recording it again
+with confirm = true. A conflict it finds (same fact name, different values) comes back as a note.
 
 Decision: a rejected record is a failed step (its reason comes back, and an error is opened under the key "record");
 the next accepted record closes it.
@@ -30,11 +33,12 @@ from ..memory.entities import DeliverableEntry
 from ..memory.memory import KINDS, record_from_fields
 
 SPEC = ToolSpec(name="record", description="Add or update a requirement, fact, finding, decision, calculation, "
-                "work_item or deliverable, with its source and an exact quote.",
+                "work_item, precedence or deliverable, with its source and an exact quote.",
                 fields={"kind": ("string", "requirement, fact, finding, decision, calculation, work_item, "
-                                           "deliverable"),
+                                           "precedence, deliverable"),
                         "id": ("string", "to update an existing record"),
-                        "fields": ("object", "the record's fields; source = {document, page, clause} and quote")},
+                        "fields": ("object", "the record's fields; source = {document, page, clause} and quote"),
+                        "confirm": ("boolean", "keep it despite a precedence warning")},
                 required=["kind", "fields"])
 
 
@@ -49,13 +53,19 @@ async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
     return ToolOutput(text="", ok=False, error=f"unknown kind {kind}", error_key="record")
 
   # 2. A record: added, or a new version of an existing one.
+  confirmed = bool(args.get("confirm"))
   if args.get("id"):
-    result = ctx.memory.update_record(str(args["id"]), fields)
+    result = ctx.memory.update_record(str(args["id"]), fields, confirmed=confirmed)
   else:
     try:
-      result = ctx.memory.add_record(record_from_fields(kind, fields))
+      result = ctx.memory.add_record(record_from_fields(kind, fields), confirmed=confirmed)
     except TypeError as exc:
       return ToolOutput(text="", ok=False, error=f"bad fields for a {kind}: {exc}", error_key="record")
+
+  # 3. A warning to confirm is an answer, not a failure; a rejection is a failure.
+  if result.warning:
+    return ToolOutput(text=f"not recorded yet: {result.reason}")
   if not result.accepted:
     return ToolOutput(text="", ok=False, error=f"rejected: {result.reason}", error_key="record")
-  return ToolOutput(text=f"recorded {result.record_id}", error_key="record")
+  notes = "".join(f"\n{n}" for n in result.notes)
+  return ToolOutput(text=f"recorded {result.record_id}{notes}", error_key="record")

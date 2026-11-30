@@ -26,8 +26,9 @@ import time
 import unittest
 
 from v6.memory import bridges
-from v6.memory.entities import (ActionEntry, AppAction, DeliverableEntry, Document, ErrorEntry, Fact, Finding,
-                                Page, PlanChange, Requirement, SearchQuery, Source, WorkItem)
+from v6.memory.entities import (ActionEntry, AppAction, Decision, DeliverableEntry, Document, ErrorEntry, Fact,
+                                Finding, Page, PlanChange, Precedence, Requirement, SearchQuery, Source, WorkItem)
+from v6.memory.precedence_plan import FIRST_PRIORITY, seed_precedence_item
 from v6.memory.memory import Memory
 from v6.tests.local_session import LocalSession
 
@@ -198,6 +199,100 @@ class MemoryTest(unittest.TestCase):
     self.assertEqual(os.listdir(os.path.join(task_side, "outbox")), [])
     with open(os.path.join(task_side, "memory_export.json")) as f:
       self.assertEqual(json.load(f)["facts"][0]["name"], "tension limit")
+
+
+
+def memory_with_three_documents() -> Memory:
+  """A standard that sets the order of precedence, a current criteria document, and its superseded revision."""
+  memory = Memory.open(os.path.join(tempfile.mkdtemp(), "agent_mem"))
+  pages = {"standards/IEDS_Rev3.pdf": "1.3 Order of precedence. This standard governs, then the UFCs. Rev 2 is superseded.",
+           "criteria/UFC_3-550-01.pdf": "Minimum cover 30 in. Soil resistivity 90 C-cm/W.",
+           "criteria/archive/UFC_3-550-01_2012.pdf": "Minimum cover 24 in. Soil resistivity 120 C-cm/W."}
+  for path, text in pages.items():
+    doc = memory.add_document(Document(path=path, kind="pdf", size=1))
+    memory.add_page(Page(document_id=doc, location="p1", heading=path, text=text))
+  return memory
+
+
+def precedence(document, status, rank, quote="This standard governs, then the UFCs."):
+  return Precedence(document=document, status=status, rank=rank, quote=quote,
+                    source=Source("standards/IEDS_Rev3.pdf", "1", "1.3"))
+
+
+def cover_fact(document, value, name="minimum cover"):
+  return Fact(name=name, value=value, unit="in", source=Source(document, "1"), quote=f"Minimum cover {value} in")
+
+
+class PrecedenceTest(unittest.TestCase):
+
+  def setUp(self):
+    self.memory = memory_with_three_documents()
+    m = self.memory
+    self.assertTrue(m.add_record(precedence("standards/IEDS_Rev3.pdf", "governing", 1)).accepted)
+    self.assertTrue(m.add_record(precedence("criteria/UFC_3-550-01.pdf", "current", 2)).accepted)
+    self.assertTrue(m.add_record(precedence("criteria/archive/UFC_3-550-01_2012.pdf", "superseded", None,
+                                            quote="Rev 2 is superseded.")).accepted)
+
+  def test_precedence_is_checked_and_set_on_the_document(self):
+    m = self.memory
+    row = m.conn.execute("SELECT status, rank, basis FROM documents WHERE path = 'criteria/UFC_3-550-01.pdf'").fetchone()
+    self.assertEqual((row["status"], row["rank"], json.loads(row["basis"])["clause"]), ("current", 2, "1.3"))
+    self.assertIn("needs a rank", m.add_record(precedence("criteria/UFC_3-550-01.pdf", "governing", None)).reason)
+    self.assertIn("quote not found", m.add_record(precedence("criteria/UFC_3-550-01.pdf", "current", 2, "nope")).reason)
+    self.assertIn("status must be", m.add_record(precedence("criteria/UFC_3-550-01.pdf", "best", 1)).reason)
+
+  def test_search_lists_governing_documents_first_and_labels_superseded_ones(self):
+    hits = self.memory.search(SearchQuery(words="cover", kind="page"))
+    self.assertEqual([h.source for h in hits], ["criteria/UFC_3-550-01.pdf p1",
+                                               "criteria/archive/UFC_3-550-01_2012.pdf p1 [SUPERSEDED]"])
+    governing = self.memory.search(SearchQuery(words="UFCs", kind="page"))[0]
+    self.assertTrue(governing.source.endswith("[GOVERNING]"))
+
+  def test_recording_from_a_superseded_document_needs_a_confirmation(self):
+    m = self.memory
+    warned = m.add_record(cover_fact("criteria/archive/UFC_3-550-01_2012.pdf", "24"))
+    self.assertFalse(warned.accepted)
+    self.assertIn("superseded", warned.warning)
+    self.assertTrue(m.add_record(cover_fact("criteria/archive/UFC_3-550-01_2012.pdf", "24"), confirmed=True).accepted)
+
+  def test_recording_what_a_better_ranked_document_already_gives_needs_a_confirmation(self):
+    m = self.memory
+    m.conn.execute("UPDATE documents SET rank = 3, status = 'current' WHERE path LIKE '%2012.pdf'")
+    self.assertTrue(m.add_record(cover_fact("criteria/UFC_3-550-01.pdf", "30")).accepted)
+    warned = m.add_record(cover_fact("criteria/archive/UFC_3-550-01_2012.pdf", "24"))
+    self.assertIn("ranks above", warned.warning)
+
+  def test_two_values_for_one_fact_open_a_finding_and_a_plan_item_resolved_by_rank(self):
+    m = self.memory
+    m.conn.execute("UPDATE documents SET rank = 3, status = 'current' WHERE path LIKE '%2012.pdf'")
+    m.add_record(cover_fact("criteria/archive/UFC_3-550-01_2012.pdf", "24"))
+    result = m.add_record(cover_fact("criteria/UFC_3-550-01.pdf", "30"))
+    self.assertTrue(result.accepted)
+    self.assertIn("find-1", result.notes[0])
+    finding = m.get("find-1").fields
+    self.assertEqual(finding["decision"], "use 30 from criteria/UFC_3-550-01.pdf (rank 2)")
+    self.assertTrue(m.next_ready().text.startswith("Conflicting values, find-1"))
+
+  def test_check_needs_a_governing_document_or_a_decision(self):
+    empty = memory_with_three_documents()
+    self.assertFalse(empty.precedence_settled())
+    empty.add_record(Decision(question="Which document has precedence?", choice="none can be determined",
+                              reason="no document states an order"))
+    self.assertTrue(empty.precedence_settled())
+    self.assertTrue(self.memory.precedence_settled())
+
+  def test_the_harness_seeds_precedence_as_the_first_plan_item(self):
+    m = memory_with_three_documents()
+    m.plan(PlanChange("add", fields={"text": "price the items", "priority": 50}))
+    item = seed_precedence_item(m)
+    self.assertEqual((item.priority, m.next_ready().item_id), (FIRST_PRIORITY, item.item_id))
+    self.assertEqual(seed_precedence_item(m).item_id, item.item_id)   # once
+
+  def test_a_snapshot_is_a_consistent_copy(self):
+    path = os.path.join(tempfile.mkdtemp(), "copy.db")
+    self.memory.snapshot(path)
+    rows = sqlite3.connect(path).execute("SELECT COUNT(*) FROM documents WHERE status != 'unknown'").fetchone()[0]
+    self.assertEqual(rows, 3)
 
 
 if __name__ == "__main__":

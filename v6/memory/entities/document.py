@@ -26,7 +26,9 @@ class Document:
   title: str = ""
   revision: str = ""
   date: str = ""
-  status: str = "unknown"         # current, possibly superseded, unknown
+  status: str = "unknown"         # precedence, set by the model: governing, current, superseded, unknown
+  intake_flag: str = ""           # intake's hint: "possibly superseded" or "one of several versions" (never a decision)
+  rank: int | None = None         # precedence rank, 1 = highest (set by the model)
   pages: int = 0                  # pages, sheets or sections
   extraction: str = "ok"          # ok, partial, failed: <reason>
   sha256: str = ""                # of the file's bytes, so a rerun skips unchanged files

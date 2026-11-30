@@ -21,6 +21,8 @@ Decisions:
   - Column names are compared ignoring case, spaces, "_" and "-", as graders commonly do.
   - A zip's member is checked against the output spec of the same name, when the model recorded one.
   - App outputs and the final message are not checked in this build (app tools are not built yet).
+  - Document precedence must be settled: check fails while no document is marked governing and no decision records
+    that precedence could not be determined.
   - Each output's status in memory is set from the result: "checked" when right, "built" with the problems when not,
     "missing" when absent.
 """
@@ -48,6 +50,10 @@ def same_name(name: str) -> str:
 async def check(spec: DeliverableSpec, session: Any, memory: Memory) -> CheckReport:
   """The problems found (empty when all is right); each deliverable's status in memory is updated."""
   report = CheckReport()
+  if not memory.precedence_settled():
+    report.problems.append(CheckProblem("document precedence", "precedence not set",
+                                        "no document is marked governing (record kind=precedence), and no decision "
+                                        "records that precedence could not be determined"))
   by_name = {posixpath.basename(o.name): o for o in spec.outputs}
   for output in spec.outputs:
     if output.format in ("app", "final message"):

@@ -27,6 +27,8 @@ import unittest
 
 from v6.runlog import reader
 from v6.runlog.entities import ContextBuild, ContextCut, Graded, ModelCall, RunEnd, RunStart, ToolCall
+from v6.memory.memory import Memory
+from v6.runlog.memory_copy import copy_memory
 from v6.runlog.writer import RunLog, append_graded
 from v6.tests.local_session import LocalSession
 
@@ -142,6 +144,24 @@ class RunLogTest(unittest.TestCase):
     self.assertEqual(contents.format_version, 1)
     self.assertEqual((contents.calls[0].input_tokens, contents.tools[0].tool), (7, "bash"))
     self.assertEqual(reader.rebuild_request(contents, "c1"), [{"role": "user", "content": "hi"}])
+
+
+  def test_memory_is_copied_next_to_the_log_in_dev_runs_only(self):
+    for content in (True, False):
+      folder = tempfile.mkdtemp()
+      switch = os.path.join(folder, "switch.json")
+      if content:
+        open(switch, "w").close()
+      log = RunLog(LocalSession("x", folder), os.path.join(folder, "logs"), switch)
+      memory = Memory.open(os.path.join(folder, "agent_mem"))
+      memory.write_views({})
+      written = asyncio.run(copy_memory(log, memory))
+      names = sorted(os.listdir(os.path.join(folder, "logs"))) if os.path.isdir(os.path.join(folder, "logs")) else []
+      if content:
+        self.assertEqual([n.split(".", 1)[1] for n in names], ["memory.db", "state.json", "summary.md"])
+        self.assertEqual(len(written), 3)
+      else:
+        self.assertEqual((written, names), ([], []))
 
 
 if __name__ == "__main__":

@@ -28,13 +28,14 @@ CHARS_PER_TOKEN = 4
 
 
 def make_overview(memory: Memory, max_tokens: int) -> str:
-  rows = memory.conn.execute("SELECT path, kind, pages, title, status, extraction FROM documents ORDER BY path").fetchall()
+  rows = memory.conn.execute("SELECT path, kind, pages, title, status, rank, intake_flag, extraction FROM documents "
+                             "ORDER BY path").fetchall()
 
   # 1. One line per file.
   lines = [f"Task files ({len(rows)}): path | type | pages | title | flags"]
   for r in rows:
-    flags = [f for f in (r["status"] if r["status"] != "unknown" else "",
-                         "" if r["extraction"] == "ok" else r["extraction"][:60]) if f]
+    precedence = f"{r['status']} (rank {r['rank']})" if r["rank"] else (r["status"] if r["status"] != "unknown" else "")
+    flags = [f for f in (precedence, r["intake_flag"] or "", "" if r["extraction"] == "ok" else r["extraction"][:60]) if f]
     lines.append(f"- {r['path']} | {r['kind']} | {r['pages'] or ''} | {(r['title'] or '')[:70]} | {'; '.join(flags)}")
   text = "\n".join(lines)
   if len(text) <= max_tokens * CHARS_PER_TOKEN:

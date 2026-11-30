@@ -21,5 +21,6 @@ from dataclasses import dataclass
 class CheckProblem:
   output: str                     # the output's name
   kind: str                       # missing file, wrong name, missing sheet, missing column, formula not live,
-                                  # will not open, member in a subfolder, member missing, app output not found
+                                  # will not open, member in a subfolder, member missing, app output not found,
+                                  # precedence not set
   detail: str

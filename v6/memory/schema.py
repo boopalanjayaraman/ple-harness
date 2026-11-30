@@ -20,11 +20,15 @@ Decisions:
     (requirements, facts, ...) gives the model natural names for SQL.
   - Full-text search (FTS5) over page text and record wording, in two index tables; if FTS5 is missing, search falls
     back to a plain scan (memory.py).
+  - Precedence lives on the documents themselves: status (governing, current, superseded, unknown), rank (1 = highest)
+    and the basis (the clause and quote that settle it, as JSON). Intake's own hint (a name that says superseded, or
+    sibling versions) is kept apart in intake_flag, so it is never mistaken for a decision.
 """
 
 TABLES = """
 CREATE TABLE IF NOT EXISTS documents (id INTEGER PRIMARY KEY, path TEXT UNIQUE, kind TEXT, size INTEGER,
-  title TEXT, revision TEXT, date TEXT, status TEXT, pages INTEGER, extraction TEXT, sha256 TEXT, details TEXT);
+  title TEXT, revision TEXT, date TEXT, status TEXT, pages INTEGER, extraction TEXT, sha256 TEXT, details TEXT,
+  intake_flag TEXT, rank INTEGER, basis TEXT);
 CREATE TABLE IF NOT EXISTS pages (id INTEGER PRIMARY KEY, document_id INTEGER, location TEXT, heading TEXT,
   text TEXT, scanned INTEGER);
 CREATE TABLE IF NOT EXISTS doc_tables (id INTEGER PRIMARY KEY, document_id INTEGER, location TEXT, title TEXT,
@@ -64,7 +68,8 @@ def view_sql(view: str, kind: str) -> str:
 
 
 SCHEMA_TEXT = """Memory database (read-only SQL through the query tool):
-- documents(id, path, kind, size, title, revision, date, status, pages, extraction, details JSON)
+- documents(id, path, kind, size, title, revision, date, status (governing, current, superseded, unknown), rank
+  (1 = highest), basis JSON, intake_flag, pages, extraction, details JSON)
 - pages(id, document_id, location, heading, text, scanned): one row per page, sheet, section or email body
 - doc_tables(id, document_id, location, title, rows JSON, formulas JSON)
 - requirements, facts, findings, decisions, calculations, work_items: current records, each

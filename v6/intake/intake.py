@@ -22,8 +22,9 @@ Decisions:
   - Files over the session's single-read limit are split into parts in /tmp/agent_mem/ in the task container, read
     part by part, and the parts removed.
   - Every file is listed; a file that cannot be read is recorded with the reason, and intake carries on.
-  - Files that look like versions of the same document are flagged, never decided: "possibly superseded" when the
-    name or folder says so, else "one of several versions".
+  - Files that look like versions of the same document are flagged in intake_flag, never decided: "possibly
+    superseded" when the name or folder says so, else "one of several versions". The precedence status itself is the
+    model's to set (record, kind precedence).
 """
 
 from __future__ import annotations
@@ -178,7 +179,7 @@ def flag_versions(memory: Memory) -> list[str]:
         others = [p for _, p in members if p != path]
         status = "possibly superseded" if SUPERSEDED_WORDS.search(path) else "one of several versions" if others else ""
         if status:
-          memory.conn.execute("UPDATE documents SET status = ?, details = json_set(details, '$.versions', json(?)) "
-                              "WHERE id = ?", (status, json.dumps(others), doc_id))
+          memory.conn.execute("UPDATE documents SET intake_flag = ?, details = json_set(details, '$.versions', "
+                              "json(?)) WHERE id = ?", (status, json.dumps(others), doc_id))
           flagged.append(path)
   return flagged

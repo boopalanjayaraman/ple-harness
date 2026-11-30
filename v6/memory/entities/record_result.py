@@ -23,3 +23,5 @@ class RecordResult:
   accepted: bool
   record_id: str = ""             # e.g. "req-12"; set when accepted
   reason: str = ""                # why it was rejected (e.g. "quote not found at doc X p12")
+  warning: str = ""               # a warning the model must confirm (record again with confirm) before it is kept
+  notes: list[str] = field(default_factory=list)   # what else happened: a conflict found, a plan item opened
