@@ -17,6 +17,7 @@
 import asyncio
 import json
 import os
+import shlex
 import sys
 import tempfile
 import unittest
@@ -155,7 +156,7 @@ class ToolLayerTest(unittest.TestCase):
     script = (f"import importlib.util; s = importlib.util.spec_from_file_location('m', {helper!r}); "
               "m = importlib.util.module_from_spec(s); s.loader.exec_module(m); "
               "m.note_fact('limit', 30, 'kV', 'spec.pdf', '3', 'limit 30 kV')")
-    command = f"AGENT_MEM_DIR={task.scripts} {sys.executable} -c \"{script}\""
+    command = f"AGENT_MEM_DIR={shlex.quote(task.scripts)} {shlex.quote(sys.executable)} -c \"{script}\""
     result = task.call("run", command=command)
     self.assertIn("[memory outbox: 1 records added]", result.preview)
     self.assertEqual([h.item_id for h in task.memory.list_records(SearchQuery(kind="fact"))], ["fact-1"])

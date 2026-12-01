@@ -14,7 +14,7 @@
 
 """PRD-9 acceptance tests for the run log, offline.
 
-Run: python3 -m unittest discover -s v6/tests -t .   (from the entry's folder)
+Run the suite as v6/tests/__init__.py says (the entry's own environment).
 """
 
 import asyncio
