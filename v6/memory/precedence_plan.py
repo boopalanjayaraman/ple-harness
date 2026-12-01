@@ -22,7 +22,7 @@ from .memory import Memory
 FIRST_PRIORITY = 100   # above every other plan item; only open errors and failed hard requirements come before it
 TEXT = ("Settle document precedence first: for each document that governs, is current, or is superseded, record "
         "kind=precedence (status governing/current/superseded, rank 1 = highest, and the source and quote of the "
-        "clause that says so). If no document settles it, record a decision whose question names precedence.")
+        "clause that says so). If no document settles it, record kind=precedence_none with the reason.")
 
 
 def seed_precedence_item(memory: Memory) -> PlanItem:

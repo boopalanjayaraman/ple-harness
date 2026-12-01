@@ -19,7 +19,7 @@
 - `v3`: the task-graph harness (`v3/pipeline.py`);
 - `v4`: the staged pipeline (`v4/pipeline.py`);
 - `v5`: phases with a fresh-eyes review and rounds (`v5/orchestrator.py`);
-- `v6`: being rebuilt (`v6/harness.py`; until it exists, HARNESS=v6 does not run; the earlier v6 is at tag v6-control-copy).
+- `v6`: one model in one loop, working through code and files (`v6/harness.py`; the earlier v6 is at tag v6-control-copy).
 
 Shared code lives in `common/`: the model settings and call helpers (`llm.py`), document extraction run in the task
 container (`engkit.py`), and the extraction helpers (`rulekit.py`).

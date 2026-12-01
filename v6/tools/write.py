@@ -14,7 +14,8 @@
 
 """The `write` tool: write or append a file in the allowed places of the task's container.
 
-Decision: allowed only under the output locations and the scripts' working folder; never in the task's input files.
+Decision: allowed only under the output locations, the folders of the deliverables the model recorded (some tasks
+deliver outside output/), and the scripts' working folder; never in the task's input files.
 """
 
 from __future__ import annotations
@@ -34,7 +35,8 @@ SPEC = ToolSpec(name="write", description="Write or append a file: scripts and n
 def allowed(ctx: ToolContext, path: str) -> bool:
   """Whether a path is under an output location or the scripts' working folder."""
   path = posixpath.normpath(path)
-  places = [posixpath.normpath(p) for p in [*ctx.output_paths, ctx.agent_mem_root]]
+  recorded = [posixpath.dirname(d.name) for d in ctx.memory.deliverables() if d.name.startswith("/")]
+  places = [posixpath.normpath(p) for p in [*ctx.output_paths, ctx.agent_mem_root, *recorded] if p]
   return any(path == p or path.startswith(p + "/") for p in places)
 
 

@@ -16,6 +16,7 @@
 CallRecord (logged per call), PhaseCost, ModelSettings, TokenPrices."""
 
 from .call_record import CallRecord
+from .loop_settings import LoopSettings
 from .model_reply import ModelReply, NoAnswer
 from .model_request import THINKING_LEVELS, ModelRequest
 from .model_settings import ModelSettings
@@ -23,5 +24,5 @@ from .phase_cost import PhaseCost
 from .token_prices import TokenPrices
 from .tool_call import ToolCall
 
-__all__ = ["CallRecord", "ModelReply", "ModelRequest", "ModelSettings", "NoAnswer", "PhaseCost", "THINKING_LEVELS",
+__all__ = ["CallRecord", "LoopSettings", "ModelReply", "ModelRequest", "ModelSettings", "NoAnswer", "PhaseCost", "THINKING_LEVELS",
            "TokenPrices", "ToolCall"]

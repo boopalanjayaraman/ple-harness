@@ -1,0 +1,8 @@
+[
+  {"phase": "loop", "tool_calls": [{"name": "plan", "arguments": {"action": "add", "fields": {"text": "test model: read the instruction"}}},
+                                   {"name": "search", "arguments": {"words": "deliverable"}}]},
+  {"phase": "loop", "tool_calls": [{"name": "record", "arguments": {"kind": "precedence_none", "fields": {"reason": "test model"}}},
+                                   {"name": "run", "arguments": {"command": "ls; python3 --version"}}]},
+  {"phase": "loop", "tool_calls": [{"name": "check", "arguments": {}}]},
+  {"phase": "loop", "tool_calls": [{"name": "finish", "arguments": {"final_message": "test model: done"}}]}
+]

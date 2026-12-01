@@ -33,9 +33,9 @@ from ..memory.entities import DeliverableEntry
 from ..memory.memory import KINDS, record_from_fields
 
 SPEC = ToolSpec(name="record", description="Add or update a requirement, fact, finding, decision, calculation, "
-                "work_item, precedence or deliverable, with its source and an exact quote.",
+                "work_item, precedence, precedence_none or deliverable, with its source and an exact quote.",
                 fields={"kind": ("string", "requirement, fact, finding, decision, calculation, work_item, "
-                                           "precedence, deliverable"),
+                                           "precedence, precedence_none, deliverable"),
                         "id": ("string", "to update an existing record"),
                         "fields": ("object", "the record's fields; source = {document, page, clause} and quote"),
                         "confirm": ("boolean", "keep it despite a precedence warning")},

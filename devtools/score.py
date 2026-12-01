@@ -51,7 +51,7 @@ import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent.parent   # the entry (what the kit builds): the repo's top folder
 # The test model's prepared answers, per version (relative to the version's folder); --replay overrides.
-REPLAY = {"v5": "tests/replay_minimal.json"}
+REPLAY = {"v5": "tests/replay_minimal.json", "v6": "replay_loop.json"}
 TASKS = ["mv-conveyance-study", "data-center-site-model", "landscape-sheet-revision"]   # one of each kind
 PARTS = {"mean_p": "p", "hard_pass_rate": "h", "mean_objective": "O'", "register_recall_hard": "register"}
 

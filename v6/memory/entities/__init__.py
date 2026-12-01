@@ -29,6 +29,7 @@ from .image_entry import ImageEntry
 from .page import Page
 from .plan_change import PlanChange
 from .precedence import Precedence
+from .precedence_none import PrecedenceNone
 from .plan_item import PlanItem
 from .query_result import QueryResult
 from .record_result import RecordResult
@@ -41,6 +42,6 @@ from .view_files import ViewFiles
 from .work_item import WorkItem
 
 __all__ = ["ActionEntry", "AppAction", "Calculation", "Decision", "DeliverableEntry", "DocTable", "Document",
-           "ErrorEntry", "Fact", "Finding", "GeometryItem", "ImageEntry", "Page", "PlanChange", "PlanItem", "Precedence",
+           "ErrorEntry", "Fact", "Finding", "GeometryItem", "ImageEntry", "Page", "PlanChange", "PlanItem", "Precedence", "PrecedenceNone",
            "QueryResult", "RecordResult", "RecordView", "Requirement", "SearchHit", "SearchQuery", "Source",
            "ViewFiles", "WorkItem"]

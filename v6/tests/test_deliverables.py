@@ -25,7 +25,7 @@ import openpyxl
 from v6.deliverables.check import check
 from v6.deliverables.package import package
 from v6.deliverables.spec import load_spec
-from v6.memory.entities import Decision, DeliverableEntry
+from v6.memory.entities import DeliverableEntry, PrecedenceNone
 from v6.memory.memory import Memory
 from v6.tests.local_session import LocalSession
 
@@ -58,8 +58,7 @@ class Package:
     self.workspace = os.path.join(base, "agent_mem")
     self.memory = Memory.open(self.workspace)
     self.session = LocalSession("x", self.root)
-    self.memory.add_record(Decision(question="Which document has precedence?", choice="none determined",
-                                    reason="a synthetic task with no documents"))
+    self.memory.add_record(PrecedenceNone(reason="a synthetic task with no documents"))
     record = self.memory.set_deliverable
     record(DeliverableEntry(name=f"{self.output}/submission.zip", format="zip",
                             expected={"members": ["study.xlsx", "report.md"]}))
@@ -146,7 +145,7 @@ class DeliverablesTest(unittest.TestCase):
 
   def test_check_fails_while_precedence_is_not_settled(self):
     task = Package()
-    task.memory.conn.execute("UPDATE records SET current = 0 WHERE kind = 'decision'")
+    task.memory.conn.execute("UPDATE records SET current = 0 WHERE kind = 'precedence_none'")
     task.memory.conn.commit()
     self.assertIn("precedence not set", kinds(task.run()[2]))
 

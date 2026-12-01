@@ -40,12 +40,12 @@ from typing import Any
 from . import schema, views
 from .entities import (ActionEntry, AppAction, Calculation, Decision, DeliverableEntry, DocTable, Document,
                        ErrorEntry, Fact, Finding, GeometryItem, ImageEntry, Page, PlanChange, PlanItem, Precedence,
-                       QueryResult, RecordResult, RecordView, Requirement, SearchHit, SearchQuery, Source, ViewFiles,
+                       PrecedenceNone, QueryResult, RecordResult, RecordView, Requirement, SearchHit, SearchQuery, Source, ViewFiles,
                        WorkItem)
 from .plan import item_from_row, next_ready
 from .source_check import check_quote, find_document
 
-AnyRecord = Requirement | Fact | Finding | Decision | Calculation | WorkItem | Precedence
+AnyRecord = Requirement | Fact | Finding | Decision | Calculation | WorkItem | Precedence | PrecedenceNone
 # Record kinds: class, id prefix, and the fields whose words are searched.
 KINDS = {"requirement": (Requirement, "req", ("rule", "value", "unit", "condition")),
          "fact": (Fact, "fact", ("name", "value", "unit")),
@@ -53,7 +53,8 @@ KINDS = {"requirement": (Requirement, "req", ("rule", "value", "unit", "conditio
          "decision": (Decision, "dec", ("question", "choice", "reason")),
          "calculation": (Calculation, "calc", ("name", "result", "unit")),
          "work_item": (WorkItem, "item", ("item_id", "kind", "note")),
-         "precedence": (Precedence, "prec", ("document", "status"))}
+         "precedence": (Precedence, "prec", ("document", "status")),
+         "precedence_none": (PrecedenceNone, "pnone", ("reason",))}
 PRECEDENCE_STATUSES = ("governing", "current", "superseded", "unknown")
 CONFLICT_PRIORITY = 90   # a plan item for conflicting values ranks above ordinary plan items
 KIND_OF = {cls: kind for kind, (cls, _, _) in KINDS.items()}
@@ -292,11 +293,10 @@ class Memory:
     return notes
 
   def precedence_settled(self) -> bool:
-    """Whether a document is marked governing, or a decision records that precedence could not be determined (a
-    decision whose question mentions precedence)."""
+    """Whether a document is marked governing, or a precedence_none decision records that none could be determined."""
     governing = self.conn.execute("SELECT 1 FROM documents WHERE status = 'governing' LIMIT 1").fetchone()
-    decided = self.conn.execute("SELECT 1 FROM records WHERE kind = 'decision' AND current = 1 AND "
-                                "LOWER(json_extract(fields, '$.question')) LIKE '%precedence%' LIMIT 1").fetchone()
+    decided = self.conn.execute("SELECT 1 FROM records WHERE kind = 'precedence_none' AND current = 1 "
+                                "LIMIT 1").fetchone()
     return bool(governing or decided)
 
   def snapshot(self, path: str) -> None:

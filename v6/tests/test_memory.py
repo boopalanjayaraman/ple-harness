@@ -27,7 +27,8 @@ import unittest
 
 from v6.memory import bridges
 from v6.memory.entities import (ActionEntry, AppAction, Decision, DeliverableEntry, Document, ErrorEntry, Fact,
-                                Finding, Page, PlanChange, Precedence, Requirement, SearchQuery, Source, WorkItem)
+                                Finding, Page, PlanChange, Precedence, PrecedenceNone, Requirement, SearchQuery, Source,
+                                WorkItem)
 from v6.memory.precedence_plan import FIRST_PRIORITY, seed_precedence_item
 from v6.memory.memory import Memory
 from v6.tests.local_session import LocalSession
@@ -273,11 +274,12 @@ class PrecedenceTest(unittest.TestCase):
     self.assertEqual(finding["decision"], "use 30 from criteria/UFC_3-550-01.pdf (rank 2)")
     self.assertTrue(m.next_ready().text.startswith("Conflicting values, find-1"))
 
-  def test_check_needs_a_governing_document_or_a_decision(self):
+  def test_check_needs_a_governing_document_or_a_precedence_none_decision(self):
     empty = memory_with_three_documents()
     self.assertFalse(empty.precedence_settled())
-    empty.add_record(Decision(question="Which document has precedence?", choice="none can be determined",
-                              reason="no document states an order"))
+    empty.add_record(Decision(question="Which document has precedence?", choice="none", reason="an ordinary decision"))
+    self.assertFalse(empty.precedence_settled())   # only the fixed kind counts
+    self.assertTrue(empty.add_record(PrecedenceNone(reason="no document states an order")).accepted)
     self.assertTrue(empty.precedence_settled())
     self.assertTrue(self.memory.precedence_settled())
 

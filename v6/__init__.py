@@ -18,6 +18,9 @@ from v5. The control-harness copy that was here is kept at the git tag v6-contro
 
 | folder or file    | holds |
 |-------------------|-------|
+| harness.py        | the loop: start (intake, seeded precedence item), calls and tools, last chance, hand-in, the same end (`solve`) |
+| instructions.py   | the instructions every call opens with |
+| replay_loop.json  | the test model's answers for a free run |
 | runlog/           | the run log contract (PRD-9): FORMAT.md, the writer, the reader, the record classes |
 | memory/           | working memory (PRD-5): memory.db and its views; the bridges and the script helper for the task container |
 | intake/           | intake and index (PRD-4): every task file into memory, the file overview; one converter per file type |
@@ -33,5 +36,4 @@ from v5. The control-harness copy that was here is kept at the git tag v6-contro
 | devtools/         | run on our machine only: score.py (v6's earlier copy), upload_langfuse.py |
 | tests/            | offline tests |
 
-There is no `solve` yet: HARNESS=v6 does not run until step 8 wires the loop.
 """
