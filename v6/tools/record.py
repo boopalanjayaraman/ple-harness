@@ -29,6 +29,7 @@ from typing import Any
 
 from .entities import ToolContext, ToolOutput, ToolSpec
 
+from ..deliverables.spec_shape import shape_problems
 from ..memory.entities import DeliverableEntry
 from ..memory.memory import KINDS, record_from_fields
 
@@ -46,6 +47,9 @@ async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
   kind, fields = str(args["kind"]), dict(args.get("fields") or {})
   # 1. A deliverable entry: what the task asks to hand in (deliverable preparation reads these).
   if kind == "deliverable":
+    problems = shape_problems(fields.get("name", ""), fields.get("expected", {}))
+    if problems:
+      return ToolOutput(text="", ok=False, error="deliverable not recorded: " + "; ".join(problems), error_key="record")
     entry = DeliverableEntry(**{k: v for k, v in fields.items() if k in DeliverableEntry.__dataclass_fields__})
     ctx.memory.set_deliverable(entry)
     return ToolOutput(text=f"deliverable recorded: {entry.name}", error_key="record")

@@ -14,12 +14,12 @@
 
 """agent_mem: the helper the model's scripts import inside the task container (copied there by bridges.py).
 
-  import sys; sys.path.insert(0, "/tmp/agent_mem"); import agent_mem
+  import sys; sys.path.insert(0, "/tmp/agent_work"); import agent_mem
   agent_mem.note_fact("soil resistivity", 90, "C-cm/W", "geo/report.pdf", "12", "rho = 90 C-cm/W", work_item="C03")
 
 Standard library only (task containers differ). Each call writes one JSON file to the outbox; the harness collects
 them after the script's `run` and checks each fact's quote at its source. load_memory() reads the export.
-The folder is /tmp/agent_mem, or AGENT_MEM_DIR when set (tests).
+The folder is /tmp/agent_work, or AGENT_MEM_DIR when set (tests).
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ import time
 import uuid
 from typing import Any
 
-ROOT = os.environ.get("AGENT_MEM_DIR", "/tmp/agent_mem")
+ROOT = os.environ.get("AGENT_MEM_DIR", "/tmp/agent_work")
 
 
 def _write(kind: str, fields: dict[str, Any]) -> None:

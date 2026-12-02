@@ -42,7 +42,7 @@ from .entities import (ActionEntry, AppAction, Calculation, Decision, Deliverabl
                        ErrorEntry, Fact, Finding, GeometryItem, ImageEntry, Page, PlanChange, PlanItem, Precedence,
                        PrecedenceNone, QueryResult, RecordResult, RecordView, Requirement, SearchHit, SearchQuery, Source, ViewFiles,
                        WorkItem)
-from .plan import item_from_row, next_ready
+from .plan import LIST_FIELDS, as_list, item_from_row, next_plan_item, next_ready, plan_order
 from .source_check import check_quote, find_document
 
 AnyRecord = Requirement | Fact | Finding | Decision | Calculation | WorkItem | Precedence | PrecedenceNone
@@ -444,9 +444,12 @@ class Memory:
         seq = self.conn.execute("SELECT COUNT(*) FROM plan_items").fetchone()[0] + 1
         item_id = f"plan-{seq}"
         self.conn.execute(
-            "INSERT INTO plan_items (id, seq, text, status, priority, depends_on, work_item, note) VALUES (?,?,?,?,?,?,?,?)",
+            "INSERT INTO plan_items (id, seq, text, status, priority, work_item, note, kind, round, step, "
+            "depends_on, serves, steps, inputs, outputs, criteria) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (item_id, seq, fields.get("text", ""), fields.get("status", "pending"), int(fields.get("priority", 0)),
-             json.dumps(fields.get("depends_on", [])), fields.get("work_item", ""), fields.get("note", "")))
+             fields.get("work_item", ""), fields.get("note", ""), fields.get("kind", "work"),
+             int(fields.get("round", 0)), int(fields.get("step", 0)),
+             *[json.dumps(as_list(fields.get(name))) for name in LIST_FIELDS]))
       # 2. A change to an existing item.
       else:
         item_id = change.item_id
@@ -454,17 +457,34 @@ class Memory:
           raise KeyError(f"no plan item {item_id}")
         if change.action == "block":
           fields["status"] = "blocked"
-        for column in ("text", "status", "priority", "work_item", "note"):
+        for column in ("text", "status", "priority", "work_item", "note", "kind", "round", "step"):
           if column in fields:
             self.conn.execute(f"UPDATE plan_items SET {column} = ? WHERE id = ?", (fields[column], item_id))
-        if "depends_on" in fields:
-          self.conn.execute("UPDATE plan_items SET depends_on = ? WHERE id = ?",
-                            (json.dumps(fields["depends_on"]), item_id))
+        for column in LIST_FIELDS:
+          if column in fields:
+            self.conn.execute(f"UPDATE plan_items SET {column} = ? WHERE id = ?",
+                              (json.dumps(as_list(fields[column])), item_id))
     return item_from_row(self.conn.execute("SELECT * FROM plan_items WHERE id = ?", (item_id,)).fetchone())
 
   def next_ready(self) -> PlanItem | None:
     """Open errors and failed hard requirements first, then the highest-priority ready plan item."""
     return next_ready(self.conn)
+
+  def plan_update(self, item_id: str, fields: dict) -> PlanItem:
+    """A change to one plan item's fields (the loop's own updates: status, step, note)."""
+    return self.plan(PlanChange("update", item_id, fields))
+
+  def plan_items(self) -> list[PlanItem]:
+    """The whole plan, in the order the queue takes it."""
+    return plan_order(self.conn)
+
+  def next_plan_item(self) -> PlanItem | None:
+    """The next work or fix item to run (the loop's choice of what to work on)."""
+    return next_plan_item(self.conn)
+
+  def plan_item(self, item_id: str) -> PlanItem | None:
+    row = self.conn.execute("SELECT * FROM plan_items WHERE id = ?", (item_id,)).fetchone()
+    return item_from_row(row) if row else None
 
   # ------------------------------------------------------------------ what happened
   def log_action(self, action: ActionEntry) -> int:

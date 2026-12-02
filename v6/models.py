@@ -139,6 +139,7 @@ class Models:
     reply = self._read_reply(response)
     self._read_usage(response.get("usage") or {}, record)
     record.answer_chars = len(reply.text)
+    reply.input_tokens = record.input_tokens
     record.dollars = self.settings.prices.dollars(record.input_tokens, record.cached_tokens, record.output_tokens)
     return await self._finish(request, record, started, started_at, reply)
 

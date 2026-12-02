@@ -12,19 +12,44 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The `finish` tool: end the task, with the final message when the task asks for one; the loop then hands in."""
+"""The `finish` tool: hand in, with the final message when the task asks for one.
+
+Decision (the v6 design's hand-in check): in a work stretch, finish is accepted only after a successful build and a
+check with no problems; otherwise it is refused with the problems, and the work goes on. In the review it ends the
+review. The plan step ends with an answer, not with finish. The caps (calls, cost, time) are the loop's, not this
+tool's: at a cap the loop hands in whatever is best.
+"""
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from .entities import ToolContext, ToolOutput, ToolSpec
+
+from ..deliverables.check import check
+from ..deliverables.spec import load_spec
 
 SPEC = ToolSpec(name="finish", description="End the task, with the final message when the task asks for one.",
                 fields={"final_message": ("string", "")}, required=[])
 
 
 async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
-  del ctx
-  return ToolOutput(text="finishing", finished=True, final_message=str(args.get("final_message") or ""))
+  message = str(args.get("final_message") or "")
+  # 1. The plan step does not finish; the review does.
+  if ctx.mode == "plan":
+    return ToolOutput(text="", ok=False, error="the plan step ends with a short answer and no tool call",
+                      error_key="finish")
+  if ctx.mode == "review":
+    return ToolOutput(text="review finished", finished=True, final_message=message, error_key="finish")
+
+  # 2. Work: only a built deliverable with a clean check is handed in.
+  report = await check(await load_spec(ctx.memory, ctx.session, ctx.workspace), ctx.session, ctx.memory)
+  built = [d.name for d in ctx.memory.deliverables() if d.status in ("built", "checked")]
+  if not built:
+    return ToolOutput(text="", ok=False, error="finish not accepted: no deliverable is built yet", error_key="finish")
+  if not report.ok:
+    problems = "; ".join(f"{p.output}: {p.kind}: {p.detail}" for p in report.problems[:8])
+    return ToolOutput(text="", ok=False, error=f"finish not accepted: {len(report.problems)} check problems: {problems}",
+                      error_key="finish")
+  return ToolOutput(text="finish accepted: the work goes to review", finished=True, final_message=message,
+                    error_key="finish")

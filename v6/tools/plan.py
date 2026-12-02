@@ -12,26 +12,50 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The `plan` tool: add, update, reorder or block a plan item; shows the next ready item (working memory)."""
+"""The `plan` tool: add, update, reorder or block a plan item; shows the next ready item (working memory).
+
+Decisions:
+  - An item carries its kind (plan for the approach, work, fix), the goal, what it serves, its steps with their
+    tools, inputs, outputs, dependencies and acceptance criteria (the v6 design's plan step).
+  - In the review, every added item is a fix item at the top of the plan (above every work item and the precedence
+    item; open errors and failed hard requirements still come first), tagged with the next fix round.
+  - In a work stretch, every change runs the plan check again and its problems come back as a note, not a failure:
+    the model is told, and the work goes on.
+"""
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from .entities import ToolContext, ToolOutput, ToolSpec
 
+from ..deliverables.spec import load_spec
+from ..loop.plan_check import check_plan
 from ..memory.entities import PlanChange
+
+FIX_PRIORITY = 500   # a fix item from the review: above work items (0-100), below open errors and failed hard rules
 
 SPEC = ToolSpec(name="plan", description="Add, update, reorder or block a plan item; shows the next ready item.",
                 fields={"action": ("string", "add, update, reorder, block"), "id": ("string", ""),
-                        "fields": ("object", "text, status, priority, depends_on, work_item, note")},
+                        "fields": ("object", "kind (plan, work, fix), text (the goal; the approach for kind plan), "
+                                             "serves, steps, inputs, outputs, depends_on, criteria, priority, "
+                                             "status, work_item, note")},
                 required=["action"])
 
 
 async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
-  item = ctx.memory.plan(PlanChange(action=str(args["action"]), item_id=str(args.get("id") or ""),
-                                    fields=dict(args.get("fields") or {})))
+  # 1. The change; in the review, an added item is a fix item at the top, in the next round.
+  fields = dict(args.get("fields") or {})
+  if ctx.mode == "review" and args["action"] == "add":
+    fields.update(kind="fix", priority=FIX_PRIORITY, round=ctx.round + 1)
+  item = ctx.memory.plan(PlanChange(action=str(args["action"]), item_id=str(args.get("id") or ""), fields=fields))
   ready = ctx.memory.next_ready()
-  text = f"{item.item_id} [{item.status}, priority {item.priority}] {item.text}"
-  return ToolOutput(text=text + (f"\nnext ready: {ready.item_id}: {ready.text}" if ready else "\nnext ready: none"))
+  text = f"{item.item_id} [{item.kind}, {item.status}, priority {item.priority}] {item.text}"
+  text += f"\nnext ready: {ready.item_id}: {ready.text}" if ready else "\nnext ready: none"
+
+  # 2. In a work stretch, the plan check again, as a note.
+  if ctx.mode == "work":
+    report = check_plan(ctx.memory, await load_spec(ctx.memory, ctx.session, ctx.workspace))
+    if not report.ok:
+      text += "\nplan check: " + "; ".join(report.problems[:5])
+  return ToolOutput(text=text)

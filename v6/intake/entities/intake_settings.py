@@ -22,4 +22,4 @@ class IntakeSettings:
   time_limit_sec: float           # intake's share of the task's time; files not reached are listed as failures
   picture_dpi: int = 110          # enough to read labels on drawings
   read_scans: bool = True         # OCR pages with no text layer
-  parts_dir: str = "/tmp/agent_mem/intake_parts"   # where large files are split, in the task container
+  parts_dir: str = "/tmp/agent_work/intake_parts"   # where large files are split, in the task container

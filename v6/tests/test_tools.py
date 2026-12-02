@@ -138,9 +138,52 @@ class ToolLayerTest(unittest.TestCase):
   def test_plan_and_finish(self):
     task = Task()
     self.assertIn("next ready: plan-1", task.call("plan", action="add", fields={"text": "read the spec"}).preview)
+    # In work, finish is refused until a deliverable is built and its check is clean.
+    early = task.call("finish", final_message="too early")
+    self.assertEqual((early.status, early.finished), ("error", False))
+    self.assertIn("no deliverable is built", early.preview)
+    report = os.path.join(task.output, "a.md")
+    task.call("record", kind="precedence_none", fields={"reason": "one document"})
+    task.call("record", kind="deliverable", fields={"name": report, "format": "md", "expected": {"sections": ["A"]}})
+    task.call("write", path=report, content="# A\ntext")
     done = task.call("finish", final_message="All done.")
     self.assertTrue(done.finished)
     self.assertEqual(done.final_message, "All done.")
+
+  def test_each_stretch_allows_its_own_tools(self):
+    task = Task()
+    # The plan step: no run or write, at most two pages a read, and no finish; refusals open no error.
+    task.layer.set_stretch("plan", 0)
+    self.assertIn("plan step does not run", task.call("run", command="echo hi").preview)
+    self.assertEqual(task.call("write", path=os.path.join(task.output, "a.md"), content="x").status, "error")
+    self.assertIn("pages 1-2 of 7", task.call("read", path="spec.pdf", pages="1-5").preview)
+    self.assertEqual(task.call("finish").status, "error")
+    self.assertEqual(task.memory.query("SELECT COUNT(*) FROM errors WHERE key = 'not allowed in this stretch'",
+                                       1).rows, [[0]])
+    # The review: no write; an added item is a fix item at the top, in the next round; finish ends it.
+    task.layer.set_stretch("review", 1)
+    self.assertEqual(task.call("write", path=os.path.join(task.output, "a.md"), content="x").status, "error")
+    added = task.call("plan", action="add", fields={"text": "add the Costs section", "priority": 3})
+    self.assertIn("[fix, pending, priority 500]", added.preview)
+    self.assertEqual(task.memory.plan_item("plan-1").round, 2)
+    self.assertTrue(task.call("finish").finished)
+
+  def test_a_deliverable_entry_with_a_wrong_shape_is_refused_with_the_shape(self):
+    task = Task()
+    bad = task.call("record", kind="deliverable", fields={"name": "/out/x.xlsx", "format": "xlsx", "expected": {
+        "sheets": {"Items": ["item_id"]}, "template_path": "t.xlsx"}})
+    self.assertEqual(bad.status, "error")
+    self.assertIn('sheets must be a list of {"name"', bad.preview)
+    self.assertIn("unknown key 'template_path'", bad.preview)
+    good = task.call("record", kind="deliverable", fields={"name": "/out/x.xlsx", "format": "xlsx", "expected": {
+        "sheets": [{"name": "Items", "header": ["item_id"]}], "live_formulas": {"Items": ["total"]}}})
+    self.assertEqual(good.status, "ok")
+
+  def test_a_page_given_as_a_number_is_accepted(self):
+    task = Task()
+    ok = task.call("record", kind="fact", fields={"name": "limit", "value": "30", "unit": "kV", "quote": "limit 30 kV",
+                                                  "source": {"document": "spec.pdf", "page": 3}})
+    self.assertEqual(ok.preview, "recorded fact-1")
 
   def test_every_call_is_logged_as_an_action(self):
     task = Task()

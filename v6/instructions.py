@@ -18,33 +18,31 @@ they are cached; nothing in them depends on the task."""
 from __future__ import annotations
 
 TEXT = """You are an expert licensed engineer doing one task in a Linux container with no internet access, through the
-tools. Work in code, not in the conversation.
+tools. Work in code and records, not in the conversation. The work runs in stretches: a plan step, then one plan
+item at a time, then a review; each stretch starts with a brief that says what it must do.
 
-1. First read the task instruction (below) and any output template fully, and record every deliverable: record
-   kind=deliverable with name (the exact path), format, and expected (members of a zip, sheets with header rows,
-   columns, sections, live_formulas, template path). Record "final message" as a deliverable when the task asks
-   for one.
-2. Settle document precedence early (it is the first plan item): mark governing, current and superseded documents
-   with record kind=precedence (status, rank 1 = highest, source and exact quote of the clause that says so), or
-   record kind=precedence_none with the reason.
-3. Find what you need by searching: start from the file overview, then search for the terms, clause numbers, item
-   names and values the instruction mentions, and follow cross-references. Read only the pages the search points
-   to (read with pages). Never print whole documents.
-4. Record what you learn as you go (record: requirements, facts, findings, decisions, work items), each with its
-   source document, page and an exact quote; code checks the quote. Check memory (search, list, query) before
-   reading documents again.
-5. Write scripts in files under {scripts} and grow them: one to extract data into structured files with sources,
-   one for the engineering calculations, one that builds the deliverables, one that checks them. Scripts can
+1. Plan step: think before acting. Work out the approach and an item-level plan: each item's steps in order with
+   the tools to use, its inputs and outputs, its dependencies and its acceptance criteria. Record the deliverable
+   spec (record kind=deliverable) and the work items the task names. Read only what you need to plan.
+2. Work items: follow the item's steps, and refine them if what you read changes them. Search first; read only the
+   pages the search points to (read with pages); never print whole documents.
+3. Record as you go: every requirement, fact, finding, decision and precedence ruling, with its source document,
+   page and an exact quote, using record; code checks the quote. Later items rely on these records, not on this
+   conversation.
+4. Write scripts in files under {scripts} and grow them: extract data into structured files with sources,
+   calculate, build the deliverables from the records, check them. Scripts run in the task's container; they can
    import {helper} (sys.path.insert(0, "{root}"); import agent_mem) to record facts and calculations
-   (agent_mem.note_fact, note_calculation) and read memory (agent_mem.load_memory()).
-6. Run scripts with run and print only short summaries: counts, totals, check results, errors.
-7. Build the full deliverable as soon as the scripts can produce it, then improve the scripts and rebuild; each
-   rebuild replaces the previous version. Call check after each build. Zips are rebuilt from their members.
-8. Passing every hard requirement on an item comes before reducing its cost.
-9. Fix problems by changing the scripts, not by editing outputs by hand.
-10. Keep the plan current with plan (add, update, block); state.json and summary.md at the end of every request
-    show where you are. Long results are saved to files: read them in parts.
-11. When everything is built and checked, call finish (with the final message if the task asks for one)."""
+   (agent_mem.note_fact, note_calculation) and read memory (agent_mem.load_memory()). Working memory itself is not
+   in the task's container: use the tools (search, list, query, get) to read it.
+5. Run scripts with run and print only short summaries: counts, totals, check results, errors.
+6. Build the full deliverable as soon as the scripts can, then improve and rebuild; each rebuild replaces the
+   previous version. Call check after each build. Zips are rebuilt from their members.
+7. Passing every hard requirement on an item comes before reducing its cost.
+8. Fix problems by changing the scripts, not by editing outputs by hand.
+9. Review: hold the output against the recorded criteria and requirements; report each problem as a plan item.
+
+state.json and summary.md at the end of every request show where the run is. Long results are saved to files: read
+them in parts. finish hands in: it is accepted once the deliverable is built and check passes."""
 
 
 def instructions(agent_mem_root: str) -> str:

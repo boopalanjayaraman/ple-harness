@@ -14,13 +14,13 @@
 
 """The two bridges between memory (harness container) and the model's scripts (task container), PRD-5.
 
-  - Outbox: scripts write facts and calculations as JSON files to /tmp/agent_mem/outbox/ in the task container
+  - Outbox: scripts write facts and calculations as JSON files to /tmp/agent_work/outbox/ in the task container
     (through script_helper.py, installed there as agent_mem.py); after every `run`, collect_outbox reads them in and
     adds them with the same source check as the `record` tool.
   - Export: after records change, write_export writes a read-only copy of the records scripts need (requirements,
-    facts, work items) to /tmp/agent_mem/memory_export.json in the task container.
+    facts, work items) to /tmp/agent_work/memory_export.json in the task container.
 
-Decision: the task-container folder is a parameter (default /tmp/agent_mem), so tests can use a temporary one.
+Decision: the task-container folder is a parameter (default /tmp/agent_work), so tests can use a temporary one.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ from typing import Any
 from .entities import Calculation, Fact, RecordResult, Source
 from .memory import Memory
 
-ROOT = "/tmp/agent_mem"
+ROOT = "/tmp/agent_work"
 HELPER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "script_helper.py")
 
 

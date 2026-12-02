@@ -37,6 +37,8 @@ class ModelReply:
   message: dict[str, Any] | None = None   # the model's turn exactly as returned, to add to the conversation
   no_answer: str = ""                     # a NoAnswer reason; "" when the call was answered
   finish_reason: str = ""                 # why the answer ended; "length": cut off at the output limit
+  input_tokens: int = 0                   # the request's real size as the gateway counted it (the context builder
+                                          # calibrates its estimate on it)
 
   @property
   def ok(self) -> bool:

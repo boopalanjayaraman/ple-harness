@@ -35,6 +35,7 @@ SPEC = ToolSpec(name="read", description="Read part of a file: pages of a docume
                         "cells": ("string", "e.g. Rates!A1:F40"), "lines": ("string", "e.g. 100-180")},
                 required=["path"])
 MAX_PAGES = 5           # pages per read
+PLAN_MAX_PAGES = 2      # pages per read in the plan step, which does not read documents in depth
 DEFAULT_LINES = 200     # lines per read when none are asked for
 
 
@@ -73,7 +74,7 @@ def read_pages(ctx: ToolContext, document_id: int, pages: str) -> str:
   rows = ctx.memory.conn.execute("SELECT location, heading, text FROM pages WHERE document_id = ? ORDER BY id",
                                  (document_id,)).fetchall()
   first, last = span(pages, len(rows))
-  last = min(last, first + MAX_PAGES - 1)
+  last = min(last, first + (PLAN_MAX_PAGES if ctx.mode == "plan" else MAX_PAGES) - 1)
   chosen = rows[first - 1:last]
   parts = [f"--- {r['location']} ({r['heading']})\n{r['text']}" for r in chosen]
   return f"pages {first}-{last} of {len(rows)}\n" + "\n".join(parts)

@@ -30,4 +30,11 @@ def seed_precedence_item(memory: Memory) -> PlanItem:
   row = memory.conn.execute("SELECT id FROM plan_items WHERE text = ?", (TEXT,)).fetchone()
   if row:
     return memory.plan(PlanChange("update", row["id"], {}))
-  return memory.plan(PlanChange("add", fields={"text": TEXT, "priority": FIRST_PRIORITY}))
+  return memory.plan(PlanChange("add", fields={
+      "text": TEXT, "priority": FIRST_PRIORITY, "kind": "work", "serves": ["document precedence"],
+      "steps": ["search for the clause that sets the order of documents (transmittal, order of precedence, "
+                "amendments, superseded)", "read the pages found", "record kind=precedence for each document, or "
+                "kind=precedence_none with the reason"],
+      "inputs": ["task files"], "outputs": ["precedence"],
+      "criteria": ["every governing, current and superseded document is marked with its basis, or "
+                   "precedence_none is recorded with the reason"]}))

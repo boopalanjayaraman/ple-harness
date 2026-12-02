@@ -103,6 +103,18 @@ class ContextBuilderTest(unittest.TestCase):
     self.assertTrue(all(c.reason for b in builds for c in b.cuts))
     self.assertTrue(all(b.size_tokens <= 20_000 for b in builds))
 
+  def test_the_estimate_is_calibrated_on_the_last_real_count(self):
+    # A request whose reasoning fields fill most of its characters but count little: the real count (given by the
+    # gateway) sets tokens per character, and the next estimate follows it with the 10% margin.
+    builder = ContextBuilder(limit_tokens=100_000)
+    conversation = step(1, ["r"], said="hello")
+    conversation[0]["reasoning_content"] = "y" * 40_000
+    first = builder.build(self.opening(), conversation, "{}", "")
+    self.assertGreater(first.size_tokens, 10_000)              # characters / 4: about 11,000
+    builder.observe(4_000)                                     # the gateway counted 4,000
+    again = builder.build(self.opening(), conversation, "{}", "")
+    self.assertAlmostEqual(again.size_tokens, 4_400, delta=50)
+
   @unittest.skipUnless(os.path.isdir(V5_AGENT), "v5's paid-run files are not on this machine")
   def test_replaying_v5_paid_run(self):
     opening, steps = v5_conversation(V5_AGENT)

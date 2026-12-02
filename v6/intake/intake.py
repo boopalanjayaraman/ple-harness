@@ -19,7 +19,7 @@ Decisions:
     task's container through the session and extracted here. Nothing is written into the task's folder.
   - The listing (with each file's size and SHA-256) is made by a small Python command in the task's container, so it
     works whatever that container's tools are; a rerun skips files whose SHA-256 is unchanged.
-  - Files over the session's single-read limit are split into parts in /tmp/agent_mem/ in the task container, read
+  - Files over the session's single-read limit are split into parts in /tmp/agent_work/ in the task container, read
     part by part, and the parts removed.
   - Every file is listed; a file that cannot be read is recorded with the reason, and intake carries on.
   - Files that look like versions of the same document are flagged in intake_flag, never decided: "possibly

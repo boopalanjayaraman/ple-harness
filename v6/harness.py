@@ -12,27 +12,39 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Harness v6: one model in one loop, working through code and files (the v6 single-loop design).
+"""Harness v6: one model in one loop, working through code and records (the v6 single-loop design, corrected 3 Dec:
+plan, work item by item, review, fix rounds).
 
   1. Start: the run log, working memory, intake of every task file (no model calls), the file overview, the seeded
      first plan item (settle document precedence), the scripts' helper in the task container, the tools.
-  2. Repeat: build the request (context builder), call the model (high thinking), run the tools it asks for, until it
-     calls finish or a limit is reached (calls, cost, time).
-  3. One last chance: if a limit stopped the loop and no deliverable exists, one final call to build it from disk.
-  4. Hand in: zips rebuilt from their members, the deliverables checked, the final message set.
+  2. Plan step: the model records the deliverable spec, the work items, the approach and an item-level plan; code
+     checks the plan's shape and sends it back once with the reasons if it fails.
+  3. Work: one plan item at a time, each in its own stretch of calls (the fixed opening, the item's brief with the
+     records it needs, its own recent steps, then state and summary).
+  4. Review: a fresh stretch holds the output against the recorded criteria, requirements and the check; each
+     problem becomes a fix item at the top of the plan. 5. Fix rounds: work and review again, up to the round cap.
+  6. Hand in: the best version kept when a cap stopped the rounds; zips rebuilt, deliverables checked, final message.
 
 Decisions:
-  - Every way out (finish, a limit, an error) goes through the same end: the run log's end record, the dev-run copy
-    of memory next to the log, and a return to the serve layer, which sends "done". solve never raises.
-  - The conversation is kept whole (and in memory's folder as messages.jsonl); the context builder decides what each
-    request carries, so cutting never touches the record.
-  - A reply without tool calls gets a short nudge to continue; three in a row end the loop.
+  - Every way out (review passed, a cap, a limit, an error) goes through the same end: the run log's end record, the
+    dev-run copy of memory next to the log, and a return to the serve layer, which sends "done". solve never raises.
+  - Each stretch has its own conversation and its own context builder; nothing from one stretch's conversation goes
+    into another: what later stretches need is in the records (and in messages.jsonl for the record).
+  - Budgets: the plan step has a few calls and about 8% of the cost limit; the first pass of work stops with 20% of
+    the calls and the cost kept back; fix work stops one review's calls before the call limit and with 10% of the
+    cost kept back; reviews use what is left. A work item has 15 calls at most, then it is blocked with the reason.
+  - A stretch ends: the plan step and the review when the model answers without a tool call (or the review calls
+    finish); a work item when it is marked done or blocked, when finish is accepted (the work goes to review), at
+    its cap, or after three answers without a tool call.
+  - "Best version": each round's output folder is kept in the task's container with its failed checks; when a cap
+    ends the rounds, the one with the fewest is handed in.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import shlex
 import time
 import uuid
 from typing import Any
@@ -47,6 +59,10 @@ from .instructions import instructions
 from .intake.entities import IntakeSettings
 from .intake.intake import run_intake
 from .intake.overview import make_overview
+from .loop.briefs import plan_brief, plan_sent_back, review_brief, work_brief
+from .loop.entities import Stretch, Version
+from .loop.plan_check import check_plan, deliverable_parts
+from .loop.versions import best_version, restore_version, save_version
 from .memory.bridges import install_helper
 from .memory.memory import Memory
 from .memory.precedence_plan import seed_precedence_item
@@ -59,7 +75,8 @@ from .tools.layer import ToolLayer, openai_tools
 V6 = os.path.dirname(os.path.abspath(__file__))
 CONTENT_SWITCH = os.path.join(V6, "dev_trace.json")   # git-ignored: only a dev entry copy has it
 MAX_NUDGES = 3
-NUDGE = "Continue with the tools. When everything is built and checked, call finish."
+SEND_BACK_CALLS = 3   # the calls the plan step gets to fix its plan after the check sends it back
+NUDGE = "Continue with the tools on this item. When its criteria are met, update it to done with plan."
 LAST_CHANCE = ("A limit has stopped the work. No deliverable exists yet: build the deliverables now from what is on "
                "disk (one run of your build script, or write them directly), then call finish.")
 OUTCOMES = {NoAnswer.BUDGET: "cost limit", NoAnswer.TIME_UP: "time limit", NoAnswer.REJECTED: "error: call rejected",
@@ -80,16 +97,19 @@ class Run:
     self.run_log = RunLog(session, settings.log_dir, CONTENT_SWITCH)
     self.memory: Memory | None = None
     self.models: Models | None = None
-    self.conversation: list[dict[str, Any]] = []
     self.calls = 0
+    self.stopped = False         # a run-wide limit (calls, cost, time) stopped the work
     self.outcome = "error: did not start"
     self.final_message = ""
+    self.versions: list[Version] = []
+    self.now: dict[str, Any] = {}   # the current stretch, shown in state.json
 
   async def go(self) -> str:
-    """Start, loop, hand in; the same end on every way out."""
+    """Start, plan, work and review in rounds, hand in; the same end on every way out."""
     try:
       await self._start()
-      await self._loop()
+      await self._plan_step()
+      await self._rounds()
       await self._last_chance()
       await self._hand_in()
     except Exception as exc:  # pylint: disable=broad-except
@@ -108,7 +128,12 @@ class Run:
                                           settings={"level": settings.level, "max_calls": settings.max_calls,
                                                     "context_limit": settings.context_limit,
                                                     "usd_limit": self.models.settings.usd_limit,
-                                                    "prices": vars(self.models.settings.prices)},
+                                                    "prices": vars(self.models.settings.prices),
+                                                    "plan_calls": settings.plan_calls,
+                                                    "item_calls": settings.item_calls,
+                                                    "review_calls": settings.review_calls,
+                                                    "fix_rounds": settings.fix_rounds,
+                                                    "reserve_share": settings.reserve_share},
                                           limits=getattr(session, "limits", {}) or {}))
 
     # 2. Memory, filled by intake (no model calls), and the seeded first plan item.
@@ -116,12 +141,12 @@ class Run:
     report = await run_intake(session, self.memory, session.workdir, IntakeSettings(time_limit_sec=settings.intake_sec))
     await self._note(f"intake: {report.files_listed} files, {report.files_extracted} extracted, "
                      f"{len(report.failures)} not read, {report.seconds:.0f} s")
-    seed_precedence_item(self.memory)
+    self.precedence_item = seed_precedence_item(self.memory)
 
     # 3. The scripts' helper in the task container, and the tools (app tools are not built yet).
     await install_helper(session, root=settings.task_mem_dir)
-    output = f"{session.workdir.rstrip('/')}/output"
-    self.layer = ToolLayer(session, self.memory, settings.memory_dir, session.workdir, [output],
+    self.output = f"{session.workdir.rstrip('/')}/output"
+    self.layer = ToolLayer(session, self.memory, settings.memory_dir, session.workdir, [self.output],
                            agent_mem_root=settings.task_mem_dir)
     if getattr(session, "mcp_servers", None):
       await self._note("this task offers app tools; they are not available in this build")
@@ -130,71 +155,219 @@ class Run:
     self.opening = FixedOpening(instructions=instructions(settings.task_mem_dir), task_instruction=session.instruction,
                                 file_overview=make_overview(self.memory, settings.overview_tokens),
                                 memory_schema=self.memory.schema_text(), tools=openai_tools(self.layer.list_tools()))
-    self.builder = ContextBuilder(limit_tokens=settings.context_limit)
 
-  # ------------------------------------------------------------------------------------------ loop
-  async def _loop(self) -> None:
-    nudges = 0
+  # ------------------------------------------------------------------------------------------ plan step
+  async def _plan_step(self) -> None:
+    """The plan, checked by code; sent back once with the reasons; work then starts with the plan as it stands."""
+    # 1. The plan step's stretch, within its calls and its share of the cost.
+    item = self.precedence_item
+    stretch = Stretch(mode="plan", phase="plan", label="plan step", max_calls=self.settings.plan_calls,
+                      brief=plan_brief(f"{item.item_id} ({item.text[:60]}...)"))
+    conversation = [{"role": "user", "content": stretch.brief}]
+    builder = ContextBuilder(limit_tokens=self.settings.context_limit)
+    await self._stretch(stretch, conversation, builder, self._plan_budget_left)
+    if self.stopped:
+      return
+
+    # 2. The check; once sent back with the reasons if it fails.
+    report = check_plan(self.memory, await load_spec(self.memory, self.session, self.settings.memory_dir))
+    await self._note(f"plan check: {len(report.problems)} problems")
+    if not report.ok:
+      self._remember(conversation, {"role": "user", "content": plan_sent_back(report)})
+      stretch.max_calls = SEND_BACK_CALLS
+      await self._stretch(stretch, conversation, builder, self._plan_budget_left)
+      report = check_plan(self.memory, await load_spec(self.memory, self.session, self.settings.memory_dir))
+      await self._note(f"plan check after the send-back: {len(report.problems)} problems")
+
+    # 3. The approach is settled; work starts.
+    for approach in [i for i in self.memory.plan_items() if i.kind == "plan" and i.status != "done"]:
+      self.memory.plan_update(approach.item_id, {"status": "done"})
+
+  # ------------------------------------------------------------------------------------------ work and review
+  async def _rounds(self) -> None:
+    """Work, keep the version, review; again for each fix round, up to the cap."""
+    round_number = 0
     while True:
-      # 1. The limits: calls and time (the cost limit is the model layer's).
-      if self.calls >= self.settings.max_calls:
-        self.outcome = "call limit"
+      # 1. The round's work, then its version kept.
+      await self._work(round_number)
+      self.versions.append(await save_version(self.session, self.output, self._versions_dir(), round_number,
+                                              await self._failed_checks()))
+      if self.stopped:
+        break
+
+      # 2. The review: no fix items means the work is handed in.
+      added = await self._review(round_number)
+      if self.stopped:
+        break
+      if added == 0:
+        self.outcome = "finished"
         return
-      left = self.session.time_left()
-      if left is not None and left < self.settings.reserve_sec:
-        self.outcome = "time limit"
+      round_number += 1
+      if round_number > self.settings.fix_rounds:
+        self.outcome = "fix round cap"
+        break
+
+    # 3. A cap or a limit ended the rounds: the best version kept is what gets handed in.
+    await self._hand_in_best()
+
+  async def _work(self, round_number: int) -> None:
+    """One plan item at a time, each in its own stretch, until none is ready, finish is accepted, or the budget for
+    this round's work is used."""
+    def budget_left() -> bool:
+      return self._work_budget_left(round_number)
+    while not self.stopped and budget_left():
+      # 1. The next ready item, marked in progress.
+      item = self.memory.next_plan_item()
+      if item is None:
         return
+      self.memory.plan_update(item.item_id, {"status": "in progress", "step": self.calls + 1})
+      phase = "fix" if item.kind == "fix" else "work"
+
+      # 2. Its stretch: the item's brief and records, then its own calls.
+      stretch = Stretch(mode="work", phase=phase, label=f"{phase} {item.item_id}: {item.text[:60]}",
+                        brief=work_brief(self.memory, item, phase), max_calls=self.settings.item_calls,
+                        item_id=item.item_id)
+      reason = await self._stretch(stretch, [{"role": "user", "content": stretch.brief}],
+                                   ContextBuilder(limit_tokens=self.settings.context_limit), budget_left,
+                                   round_number)
+
+      # 3. Finish accepted (the deliverable is built and its check is clean): the item is done and the work goes to
+      #    review. An item its stretch left unfinished otherwise is blocked with the reason (unless a run-wide limit
+      #    stopped it), so the queue moves on.
+      if reason == "finished":
+        self.memory.plan_update(item.item_id, {"status": "done", "note": "finish accepted: built and checked"})
+        return
+      after = self.memory.plan_item(item.item_id)
+      if after and after.status not in ("done", "blocked") and not self.stopped:
+        self.memory.plan_update(item.item_id, {"status": "blocked", "note": f"stretch ended: {reason}"})
+
+  async def _review(self, round_number: int) -> int:
+    """A fresh-context review of the output; gives back the number of fix items it added."""
+    # 1. What the review checks against.
+    spec = await load_spec(self.memory, self.session, self.settings.memory_dir)
+    report = await check(spec, self.session, self.memory)
+    listing = await self.session.exec(f"cd {shlex.quote(self.output)} 2>/dev/null && "
+                                      "find . -maxdepth 2 -type f -exec ls -l {} +")
+    spec_text = "\n".join(f"- {o.name} ({o.format})" for o in spec.outputs) + (
+        "\n- final message" if spec.final_message_required else "")
+    rounds_left = self.settings.fix_rounds - round_number
+    brief = review_brief(self.memory, deliverable_parts(spec), spec_text, report,
+                         (listing.get("output") or "(no output files)")[:4000], round_number, rounds_left)
+
+    # 2. Its stretch, then the fix items it added.
+    before = self._fix_items(round_number + 1)
+    stretch = Stretch(mode="review", phase="review", label=f"review round {round_number}", brief=brief,
+                      max_calls=self.settings.review_calls)
+    await self._stretch(stretch, [{"role": "user", "content": brief}],
+                        ContextBuilder(limit_tokens=self.settings.context_limit), lambda: True, round_number)
+    added = self._fix_items(round_number + 1) - before
+    await self._note(f"review round {round_number}: {added} fix items")
+    return added
+
+  async def _stretch(self, stretch: Stretch, conversation: list[dict[str, Any]], builder: ContextBuilder,
+                     budget_left: Any, round_number: int = 0) -> str:
+    """Calls until the stretch ends; gives back why it ended."""
+    self.layer.set_stretch(stretch.mode, round_number)
+    self.now = {"stretch": stretch.label, "round": round_number}
+    calls, nudges = 0, 0
+    while True:
+      # 1. The run-wide limits, the stretch's cap and its budget.
+      if self._run_limit_reached():
+        return "run limit"
+      if calls >= stretch.max_calls:
+        return "call cap"
+      if not budget_left():
+        return "budget"
 
       # 2. One call.
-      reply, call_id = await self._call(self.conversation)
+      reply, call_id = await self._call(conversation, builder, stretch)
+      calls += 1
       if reply is None:
-        return
-      self._remember(reply.message)
+        return "run limit"
+      self._remember(conversation, reply.message)
+      builder.observe(reply.input_tokens)
 
-      # 3. No tool calls: a nudge, at most three in a row.
+      # 3. No tool calls: the plan step and the review are done; work gets a nudge, at most three in a row.
       if not reply.tool_calls:
+        if stretch.mode in ("plan", "review"):
+          return "answered"
         nudges += 1
-        if nudges > MAX_NUDGES:
-          self.outcome = "the model stopped without finishing"
-          return
-        self._remember({"role": "user", "content": NUDGE})
+        if nudges >= MAX_NUDGES:
+          return "the model stopped without finishing the item"
+        self._remember(conversation, {"role": "user", "content": NUDGE})
         continue
       nudges = 0
 
-      # 4. Its tool calls, then a checkpoint; finish ends the loop.
-      if await self._run_tools(reply, call_id):
-        self.outcome = "finished"
-        return
-      self.memory.save_checkpoint({"calls": self.calls, "messages": "messages.jsonl"})
+      # 4. Its tool calls, then a checkpoint; finish, or the item done or blocked, ends the stretch.
+      if await self._run_tools(conversation, reply, call_id):
+        return "finished"
+      self.memory.save_checkpoint({"calls": self.calls, "stretch": stretch.label, "messages": "messages.jsonl"})
+      if stretch.item_id:
+        item = self.memory.plan_item(stretch.item_id)
+        if item is None or item.status in ("done", "blocked"):
+          return f"item {item.status if item else 'removed'}"
 
-  async def _call(self, conversation: list[dict[str, Any]]) -> tuple[Any, str]:
+  # ------------------------------------------------------------------------------------------ budgets
+  def _run_limit_reached(self) -> bool:
+    """The run-wide limits: calls and time (the cost limit is the model layer's, seen when a call gets no answer)."""
+    if self.stopped:
+      return True
+    left = self.session.time_left()
+    if self.calls >= self.settings.max_calls:
+      self.stopped, self.outcome = True, "call limit"
+    elif left is not None and left < self.settings.reserve_sec:
+      self.stopped, self.outcome = True, "time limit"
+    return self.stopped
+
+  def _share_left(self, call_share: float, cost_share: float) -> bool:
+    """True while the calls and the cost spent are under these shares of their limits."""
+    limit = self.models.settings.usd_limit
+    if self.calls >= self.settings.max_calls * call_share:
+      return False
+    return not limit or self.models.dollars_spent() < limit * cost_share
+
+  def _plan_budget_left(self) -> bool:
+    limit = self.models.settings.usd_limit
+    return not limit or self.models.dollars_spent() < limit * self.settings.plan_share
+
+  def _work_budget_left(self, round_number: int) -> bool:
+    """The first pass keeps the reserve back; fix work keeps one review's calls and half the reserve back."""
+    reserve = self.settings.reserve_share
+    if round_number == 0:
+      return self._share_left(1 - reserve, 1 - reserve)
+    calls_share = (self.settings.max_calls - self.settings.review_calls) / self.settings.max_calls
+    return self._share_left(calls_share, 1 - reserve / 2)
+
+  # ------------------------------------------------------------------------------------------ one call
+  async def _call(self, conversation: list[dict[str, Any]], builder: ContextBuilder, stretch: Stretch) -> tuple[Any, str]:
     """Builds the request, logs the build, calls the model; None when the call gave no answer (a limit or error)."""
     # 1. The request, with the current state and summary last.
     views = self.memory.write_views({"calls": self.calls, "max_calls": self.settings.max_calls,
                                      "usd_spent": round(self.models.dollars_spent(), 2),
                                      "usd_limit": self.models.settings.usd_limit,
-                                     "minutes_left": round((self.session.time_left() or 0) / 60)})
+                                     "minutes_left": round((self.session.time_left() or 0) / 60), "now": self.now})
     with open(views.state_path, encoding="utf8") as f:
       state = f.read()
     with open(views.summary_path, encoding="utf8") as f:
       summary = f.read()
-    built = self.builder.build(self.opening, conversation, state, summary)
+    built = builder.build(self.opening, conversation, state, summary)
     call_id = str(uuid.uuid4())
     await self.run_log.context_build(log.ContextBuild(
         call_id=call_id, size_tokens=built.size_tokens, limit_tokens=self.settings.context_limit,
         cuts=[log.ContextCut(kind=c.kind, target=c.target, chars=c.chars, reason=c.reason) for c in built.cuts]))
 
-    # 2. The call (high thinking, every call).
+    # 2. The call (the same thinking level on every call).
     self.calls += 1
-    reply = await self.models.call(ModelRequest(built.instructions, built.messages, f"loop step {self.calls}", "loop",
+    reply = await self.models.call(ModelRequest(built.instructions, built.messages, stretch.label, stretch.phase,
                                                 self.settings.level, built.tools, call_id=call_id))
     if not reply.ok:
+      self.stopped = True
       self.outcome = OUTCOMES.get(reply.no_answer, f"error: {reply.no_answer}")
       return None, call_id
     return reply, call_id
 
-  async def _run_tools(self, reply: Any, call_id: str) -> bool:
-    """Runs each tool call; logs each to the run log; True when finish was called."""
+  async def _run_tools(self, conversation: list[dict[str, Any]], reply: Any, call_id: str) -> bool:
+    """Runs each tool call; logs each to the run log; True when finish was accepted."""
     finished = False
     for tool_call in reply.tool_calls:
       started = time.monotonic()
@@ -205,21 +378,47 @@ class Run:
         result = await self.layer.call(tool_call.name, tool_call.args, self.calls, call_id)
         result_text, status, full, artifact = result.preview, result.status, result.full_chars, result.artifact_path
       message = {"role": "tool", "tool_call_id": tool_call.id, "content": result_text}
-      self._remember(message)
+      self._remember(conversation, message)
       await self.run_log.tool_call(log.ToolCall(call_id=call_id, tool_call_id=tool_call.id, tool=tool_call.name,
                                                 outcome=status, result_chars=full, returned_chars=len(result_text),
                                                 artifact_path=artifact, duration_s=round(time.monotonic() - started, 2),
                                                 inputs=tool_call.args), returned_message=message)
       if result is not None and result.finished:
-        finished, self.final_message = True, result.final_message
+        finished = True
+        self.final_message = result.final_message or self.final_message
     return finished
 
-  def _remember(self, message: dict[str, Any]) -> None:
-    """Adds a message to the conversation and to messages.jsonl in memory's folder."""
+  def _remember(self, conversation: list[dict[str, Any]], message: dict[str, Any]) -> None:
+    """Adds a message to the stretch's conversation and to messages.jsonl in memory's folder."""
     message = {**message, "role": message.get("role", "assistant")}
-    self.conversation.append(message)
+    conversation.append(message)
     with open(os.path.join(self.settings.memory_dir, "messages.jsonl"), "a", encoding="utf8") as f:
       f.write(json.dumps(message, default=str) + "\n")
+
+  # ------------------------------------------------------------------------------------------ versions
+  def _versions_dir(self) -> str:
+    return f"{self.settings.task_mem_dir.rstrip('/')}/versions"
+
+  def _fix_items(self, round_number: int) -> int:
+    return sum(1 for i in self.memory.plan_items() if i.kind == "fix" and i.round == round_number)
+
+  async def _failed_checks(self) -> int:
+    """Deliverable problems plus failed hard requirements, as the output stands now."""
+    report = await check(await load_spec(self.memory, self.session, self.settings.memory_dir), self.session,
+                         self.memory)
+    failed = self.memory.conn.execute("SELECT COUNT(*) FROM records WHERE kind = 'requirement' AND current = 1 AND "
+                                      "status = 'failed' AND json_extract(fields, '$.hard') = 1").fetchone()[0]
+    return len(report.problems) + failed
+
+  async def _hand_in_best(self) -> None:
+    """When a cap or limit ended the rounds: the kept version with the fewest failed checks back in the output
+    folder, if it beats what is there now."""
+    best = best_version(self.versions)
+    current = self.versions[-1] if self.versions else None
+    if best is not None and current is not None and best.failed < current.failed:
+      await restore_version(self.session, best, self.output)
+      await self._note(f"handed in round {best.round}'s version ({best.failed} failed checks, against "
+                       f"{current.failed})")
 
   # ------------------------------------------------------------------------------------------ the end
   async def _deliverables_exist(self) -> bool:
@@ -228,16 +427,19 @@ class Run:
     return any(d.status in ("built", "checked") for d in self.memory.deliverables())
 
   async def _last_chance(self) -> None:
-    """One final call when a limit (not cost) stopped the loop and no deliverable exists; its tool calls are run."""
-    if self.outcome not in ("call limit", "time limit", "the model stopped without finishing"):
+    """One final call when a limit (not cost) stopped the work and no deliverable exists; its tool calls are run."""
+    if self.outcome not in ("call limit", "time limit", "fix round cap"):
       return
     left = self.session.time_left()
     if (left is not None and left < 120) or await self._deliverables_exist():
       return
-    self._remember({"role": "user", "content": LAST_CHANCE})
-    reply, call_id = await self._call(self.conversation)
+    stretch = Stretch(mode="work", phase="work", label="last chance", brief=LAST_CHANCE, max_calls=1)
+    conversation = [{"role": "user", "content": LAST_CHANCE}]
+    self.layer.set_stretch("work", 0)
+    reply, call_id = await self._call(conversation, ContextBuilder(limit_tokens=self.settings.context_limit), stretch)
     if reply is not None and reply.tool_calls:
-      await self._run_tools(reply, call_id)
+      self._remember(conversation, reply.message)
+      await self._run_tools(conversation, reply, call_id)
 
   async def _hand_in(self) -> None:
     """Zips rebuilt from their members, the deliverables checked, and the final message set."""

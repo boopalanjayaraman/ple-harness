@@ -24,6 +24,9 @@ Decisions:
     changes, so it is cached.
   - After every `run`, the scripts' outbox is collected and the memory export refreshed (memory/bridges.py).
   - Writes only in the allowed places (the task's output locations and the working area in the task container).
+  - The tool list stays the same in every stretch (so it is cached); what a stretch does not allow is refused when
+    called, with the reason: run and write in the plan step (it plans, it does not work), write in the review (it
+    checks, it does not change outputs).
 """
 
 from __future__ import annotations
@@ -43,6 +46,10 @@ CAP_TOKENS = 1500
 CHARS_PER_TOKEN = 4
 PREVIEW_LINES = 20
 HARNESS_TOOLS = (run, read, search, get, list_records, query, look, write, record, plan, check, finish)
+REFUSED = "not allowed in this stretch"   # a refusal is answered, but opens no error: nothing failed
+NOT_IN = {"plan": {"run": "the plan step does not run commands: make it a step of a plan item",
+                   "write": "the plan step does not write files: make it a step of a plan item"},
+          "review": {"write": "the review does not change outputs: add a fix item with plan instead"}}
 
 
 class ToolLayer:
@@ -56,6 +63,10 @@ class ToolLayer:
     self.tools = {module.SPEC.name: module for module in HARNESS_TOOLS}
     self.app_specs: list[ToolSpec] = []
     self.saved = 0   # artifacts saved so far, for unique names
+
+  def set_stretch(self, mode: str, round_number: int) -> None:
+    """The stretch the next calls belong to: plan, work or review, and the fix round."""
+    self.ctx.mode, self.ctx.round = mode, round_number
 
   def list_tools(self) -> list[ToolSpec]:
     """Every tool's name, one-line description and input fields, in a fixed order."""
@@ -75,8 +86,11 @@ class ToolLayer:
 
     # 1. Run it; any failure comes back as text.
     module = self.tools.get(name)
+    refused = NOT_IN.get(self.ctx.mode, {}).get(name)
     if module is None:
       output = ToolOutput(text="", ok=False, error=f"there is no tool named {name}", error_key=name)
+    elif refused:
+      output = ToolOutput(text="", ok=False, error=refused, error_key=REFUSED)
     else:
       try:
         output = await module.run(self.ctx, args)
@@ -132,7 +146,7 @@ class ToolLayer:
     memory.log_action(ActionEntry(step=step, call_id=call_id, tool=name, inputs_short=json.dumps(args)[:200],
                                   outcome=result.status, artifact_path=result.artifact_path,
                                   duration_s=round(seconds, 2)))
-    if not output.ok:
+    if not output.ok and output.error_key != REFUSED:
       memory.log_error(ErrorEntry(step=step, tool=name, key=output.error_key, message=output.error[:500]))
     elif output.error_key:
       memory.resolve_errors(name, output.error_key, f"succeeded at step {step}")

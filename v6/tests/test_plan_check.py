@@ -1,0 +1,108 @@
+# Copyright 2026 Boopalan Jayaraman
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""The code check of the plan's shape (the v6 design's plan step), on a synthetic memory: a good plan passes, and
+each rule fails with its reason."""
+
+import os
+import tempfile
+import unittest
+
+from v6.deliverables.entities import DeliverableSpec, OutputSpec, SheetSpec
+from v6.loop.plan_check import check_plan, deliverable_parts
+from v6.memory.entities import Document, PlanChange, WorkItem
+from v6.memory.memory import Memory
+
+
+def spec() -> DeliverableSpec:
+  """A workbook with two sheets and a report with one section, zipped, and a final message."""
+  return DeliverableSpec(outputs=[
+      OutputSpec(name="/t/output/study.xlsx", format="xlsx", sheets=[SheetSpec("Items"), SheetSpec("Register")]),
+      OutputSpec(name="/t/output/report.md", format="md", sections=["Costs"]),
+      OutputSpec(name="/t/output/submission.zip", format="zip", members=["study.xlsx", "report.md", "notes.txt"])],
+      final_message_required=True)
+
+
+class Plan:
+  """A memory with one task file, two work items, and a plan that passes."""
+
+  def __init__(self):
+    self.memory = Memory.open(os.path.join(tempfile.mkdtemp(), "mem"))
+    self.memory.add_document(Document(path="task/rates.xlsx", kind="xlsx", size=1, title="Rates"))
+    for name in ("C01", "C02"):
+      self.memory.add_record(WorkItem(item_id=name, kind="circuit"))
+    self.add(kind="plan", text="record the rules, size by script, build from records")
+    self.add(text="record requirements", serves=["C01", "C02"], steps=["search", "record"], inputs=["task files"],
+             outputs=["requirements"], criteria=["every hard rule recorded"])
+    self.add(text="size C01 and C02", serves=["C01", "C02", "study.xlsx/Items"], steps=["run size.py"],
+             inputs=["requirements", "task/rates.xlsx"], outputs=["sizes"], criteria=["each size passes the rules"])
+    self.add(text="build", serves=["Register", "report.md#Costs", "notes.txt", "final message"],
+             steps=["run build.py", "check"], inputs=["sizes"], outputs=["the workbook"], criteria=["check passes"])
+
+  def add(self, **fields):
+    return self.memory.plan(PlanChange("add", fields=fields))
+
+  def problems(self) -> list[str]:
+    return check_plan(self.memory, spec()).problems
+
+
+class PlanCheckTest(unittest.TestCase):
+
+  def test_the_parts_of_a_deliverable(self):
+    self.assertEqual(deliverable_parts(spec()), ["study.xlsx/Items", "study.xlsx/Register", "report.md#Costs",
+                                                 "notes.txt", "final message"])
+
+  def test_a_good_plan_passes(self):
+    self.assertEqual(Plan().problems(), [])
+
+  def test_no_approach(self):
+    plan = Plan()
+    plan.memory.conn.execute("DELETE FROM plan_items WHERE kind = 'plan'")
+    self.assertIn("no approach recorded", " ".join(plan.problems()))
+
+  def test_a_part_or_a_work_item_no_item_serves(self):
+    plan = Plan()
+    plan.memory.plan(PlanChange("update", "plan-4", {"serves": ["Register"]}))
+    plan.memory.add_record(WorkItem(item_id="C03"))
+    problems = " ".join(plan.problems())
+    self.assertIn("report.md#Costs, notes.txt, final message", problems)
+    self.assertIn("no item serves these work items: C03", problems)
+
+  def test_an_item_without_steps_or_criteria(self):
+    plan = Plan()
+    plan.add(text="vague", serves=["C01"], inputs=["requirements"])
+    problems = " ".join(plan.problems())
+    self.assertIn("plan-5 has no steps", problems)
+    self.assertIn("plan-5 has no acceptance criteria", problems)
+
+  def test_an_input_nothing_produces(self):
+    plan = Plan()
+    plan.memory.plan(PlanChange("update", "plan-4", {"inputs": ["sizes", "cable prices"]}))
+    self.assertIn("plan-4 needs 'cable prices'", " ".join(plan.problems()))
+
+  def test_an_input_produced_only_later_fails_unless_depended_on(self):
+    plan = Plan()
+    plan.memory.plan(PlanChange("update", "plan-3", {"priority": 10}))    # sizing now runs before the requirements
+    self.assertIn("plan-3 needs 'requirements'", " ".join(plan.problems()))
+    plan.memory.plan(PlanChange("update", "plan-3", {"depends_on": ["plan-2"]}))
+    self.assertNotIn("plan-3 needs 'requirements'", " ".join(plan.problems()))
+
+  def test_design_before_requirements(self):
+    plan = Plan()
+    plan.memory.plan(PlanChange("update", "plan-2", {"outputs": ["rules list"]}))
+    self.assertIn("no item records the requirements", " ".join(plan.problems()))
+
+
+if __name__ == "__main__":
+  unittest.main()

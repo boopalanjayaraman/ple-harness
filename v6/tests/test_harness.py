@@ -12,8 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The v6 loop, offline with the test model on a synthetic task: every way out (finish, the call limit, an error)
-ends with the run log's end, the memory copy, and a final message."""
+"""The v6 loop, offline with the test model on a synthetic task: plan step (checked by code, sent back once), work
+one plan item at a time, review in a fresh context, fix rounds up to the cap with the best version handed in, and
+every way out (review passed, a cap, the call limit, an error) ending with the run log's end, the memory copy, and a
+final message."""
 
 import asyncio
 import json
@@ -23,29 +25,41 @@ import unittest
 from unittest import mock
 
 from v6 import harness
+from v6.memory.memory import Memory
 from v6.runlog import reader
 from v6.tests.local_session import LocalSession
 
 
-class Task:
-  """A synthetic task folder, a stand-in session, and the settings pointing every folder into a temporary place."""
+def call(phase: str, *tools: tuple[str, dict]) -> dict:
+  return {"phase": phase, "tool_calls": [{"name": n, "arguments": a} for n, a in tools]}
 
-  def __init__(self, script: list[dict], max_calls: int = 20):
+
+def answer(phase: str, text: str = "done") -> dict:
+  return {"phase": phase, "text": text}
+
+
+class Task:
+  """A synthetic task folder (a brief and an output folder), a stand-in session, and the settings pointing every
+  folder into a temporary place. The script is made from the task's own paths."""
+
+  def __init__(self, max_calls: int = 60, fix_rounds: int = 2):
     self.base = tempfile.mkdtemp()
     self.root = os.path.join(self.base, "task")
+    self.report = os.path.join(self.root, "output", "report.md")
     os.makedirs(os.path.join(self.root, "output"))
     with open(os.path.join(self.root, "brief.md"), "w") as f:
       f.write("# Brief\nWrite output/report.md with a Summary section.\n")
-    script_path = os.path.join(self.base, "script.json")
-    with open(script_path, "w") as f:
-      json.dump(script, f)
     self.switch = os.path.join(self.base, "switch.json")
     open(self.switch, "w").close()
-    self.env = {"MODEL_NAME": "test-model", "V6_MODEL": "replay", "V6_REPLAY_FILE": script_path,
-                "V6_MAX_CALLS": str(max_calls), "V6_MEMORY_DIR": os.path.join(self.base, "agent_mem"),
-                "V6_TASK_MEM_DIR": os.path.join(self.base, "task_mem"), "V6_LOG_DIR": os.path.join(self.base, "logs")}
+    self.script_path = os.path.join(self.base, "script.json")
+    self.env = {"MODEL_NAME": "test-model", "V6_MODEL": "replay", "V6_REPLAY_FILE": self.script_path,
+                "V6_MAX_CALLS": str(max_calls), "V6_FIX_ROUNDS": str(fix_rounds),
+                "V6_MEMORY_DIR": os.path.join(self.base, "agent_mem"),
+                "V6_TASK_MEM_DIR": os.path.join(self.base, "agent_work"), "V6_LOG_DIR": os.path.join(self.base, "logs")}
 
-  def run(self, session=None) -> tuple[str, object]:
+  def run(self, script: list[dict], session=None) -> tuple[str, object]:
+    with open(self.script_path, "w") as f:
+      json.dump(script, f)
     session = session or LocalSession("Write output/report.md with a Summary section.", self.root, 6 * 3600)
     with mock.patch.dict(os.environ, self.env), mock.patch.object(harness, "CONTENT_SWITCH", self.switch):
       message = asyncio.run(harness.solve(session))
@@ -53,45 +67,120 @@ class Task:
     path = next(os.path.join(logs, n) for n in os.listdir(logs) if n.endswith(".runlog.jsonl"))
     return message, reader.read_log(path)
 
+  def memory(self) -> Memory:
+    return Memory.open(self.env["V6_MEMORY_DIR"])
+
   def copied(self) -> list[str]:
     """The memory files copied next to the run log (the counts log models.jsonl and the run log itself left out)."""
     names = os.listdir(os.path.join(self.base, "logs"))
     return sorted(n.split(".", 1)[1] for n in names if ".runlog." not in n and n != "models.jsonl")
 
+  # ---------------------------------------------------------------- script parts
+  def good_plan(self) -> list[dict]:
+    """A plan step that passes the check: the deliverable, the approach, a requirements item, a report item."""
+    return [
+        call("plan", ("record", {"kind": "deliverable", "fields": {"name": self.report, "format": "md",
+                                                                  "expected": {"sections": ["Summary"]}}}),
+             ("plan", {"action": "add", "fields": {"kind": "plan", "text": "record the rule, then write the report"}}),
+             ("plan", {"action": "add", "fields": {"text": "record the requirements", "serves": ["report.md#Summary"],
+                                                   "steps": ["search the brief", "record"], "outputs": ["requirements"],
+                                                   "criteria": ["the Summary rule is recorded"]}}),
+             ("plan", {"action": "add", "fields": {"text": "write the report", "serves": ["Summary"],
+                                                   "steps": ["write output/report.md", "check"],
+                                                   "inputs": ["requirements"], "outputs": ["output/report.md"],
+                                                   "criteria": ["check passes"]}})),
+        answer("plan", "plan complete")]
 
-def call(*tools: tuple[str, dict]) -> dict:
-  return {"phase": "loop", "tool_calls": [{"name": n, "arguments": a} for n, a in tools]}
+  def work_to_finish(self) -> list[dict]:
+    """Precedence, requirements, then the report written, checked and finished."""
+    return [
+        call("work", ("record", {"kind": "precedence_none", "fields": {"reason": "one brief only"}}),
+             ("plan", {"action": "update", "id": "plan-1", "fields": {"status": "done"}})),
+        call("work", ("plan", {"action": "update", "id": "plan-3", "fields": {"status": "done", "note": "rule noted"}})),
+        call("work", ("write", {"path": self.report, "content": "# Report\n## Summary\nDone.\n"}), ("check", {})),
+        call("work", ("finish", {"final_message": "Report written."}))]
 
 
 class LoopTest(unittest.TestCase):
 
-  def test_a_finished_run_builds_checks_and_hands_in(self):
-    task = Task([])
-    report = os.path.join(task.root, "output", "report.md")
-    task_script = [
-        call(("record", {"kind": "deliverable", "fields": {"name": report, "format": "md",
-                                                          "expected": {"sections": ["Summary"]}}}),
-             ("record", {"kind": "precedence_none", "fields": {"reason": "one brief only"}})),
-        call(("write", {"path": report, "content": "# Report\n## Summary\nDone.\n"}), ("check", {})),
-        call(("finish", {"final_message": "Report written."}))]
-    task = Task(task_script)
-    report = os.path.join(task.root, "output", "report.md")
-    task_script[0]["tool_calls"][0]["arguments"]["fields"]["name"] = report
-    task_script[1]["tool_calls"][0]["arguments"]["path"] = report
-    with open(task.env["V6_REPLAY_FILE"], "w") as f:
-      json.dump(task_script, f)
-    message, contents = task.run()
+  def test_plan_work_review_and_hand_in(self):
+    task = Task()
+    message, contents = task.run(task.good_plan() + task.work_to_finish() + [answer("review", "no problems")])
     self.assertEqual(message, "Report written.")
-    self.assertEqual((contents.end.outcome, contents.end.calls), ("finished", 3))
-    self.assertEqual(len(contents.tools), 5)
-    self.assertTrue(os.path.exists(report))
+    self.assertEqual(contents.end.outcome, "finished")
+    self.assertEqual([c.role for c in contents.calls], ["plan", "plan", "work", "work", "work", "work", "review"])
+    self.assertTrue(os.path.exists(task.report))
+    statuses = {i.item_id: i.status for i in task.memory().plan_items()}
+    self.assertEqual((statuses["plan-1"], statuses["plan-2"], statuses["plan-3"]), ("done", "done", "done"))
     self.assertEqual(task.copied(), ["memory.db", "state.json", "summary.md"])
 
+  def test_a_plan_that_fails_the_check_is_sent_back_once(self):
+    task = Task()
+    plan = task.good_plan()
+    approach = plan[0]["tool_calls"].pop(1)          # the approach left out of the first try
+    script = plan + [call("plan", approach), answer("plan", "fixed")] + task.work_to_finish() + [answer("review")]
+    _, contents = task.run(script)
+    first_work = next(c for c in contents.calls if c.role == "work")
+    sent = json.dumps(reader.rebuild_request(contents, contents.calls[2].call_id))
+    self.assertIn("The plan check found these problems", sent)
+    self.assertIn("no approach recorded", sent)
+    self.assertEqual(contents.calls.index(first_work), 4)   # two plan calls, the send-back's two, then work
+
+  def test_each_work_item_gets_only_its_own_brief_and_steps(self):
+    task = Task()
+    _, contents = task.run(task.good_plan() + task.work_to_finish() + [answer("review")])
+    work = [c for c in contents.calls if c.role == "work"]
+    second = reader.rebuild_request(contents, work[1].call_id)
+    conversation = json.dumps(second[2:-1])            # after the fixed opening, before state and summary
+    self.assertTrue(conversation.startswith('[{"role": "user", "content": "# Work: plan-3'))
+    self.assertNotIn("# Work: plan-1", conversation)
+    self.assertNotIn("one brief only", conversation)    # the first item's tool call is not carried over
+    review = json.dumps(reader.rebuild_request(contents, contents.calls[-1].call_id))
+    self.assertIn("# Review, round 0", review)
+    self.assertNotIn("# Work: plan-4", review)          # the review gets no working conversation
+
+  def test_a_review_problem_becomes_a_fix_round(self):
+    task = Task()
+    fix = {"text": "add a Costs line", "serves": ["Summary"], "steps": ["write"], "criteria": ["Costs present"]}
+    script = (task.good_plan() + task.work_to_finish()
+              + [call("review", ("plan", {"action": "add", "fields": fix})), answer("review", "one problem"),
+                 call("fix", ("write", {"path": task.report, "content": "# Report\n## Summary\nDone. Costs.\n"}),
+                      ("plan", {"action": "update", "id": "plan-5", "fields": {"status": "done"}})),
+                 answer("review", "no problems")])
+    _, contents = task.run(script)
+    self.assertEqual(contents.end.outcome, "finished")
+    item = task.memory().plan_item("plan-5")
+    self.assertEqual((item.kind, item.priority, item.round, item.status), ("fix", 500, 1, "done"))
+    self.assertEqual([c.role for c in contents.calls][-3:], ["review", "fix", "review"])
+
+  def test_the_fix_round_cap_hands_in_the_best_version(self):
+    task = Task(fix_rounds=1)
+    fix = {"text": "rewrite", "serves": ["Summary"], "steps": ["write"], "criteria": ["better"]}
+    script = (task.good_plan() + task.work_to_finish()
+              + [call("review", ("plan", {"action": "add", "fields": fix})), answer("review"),
+                 call("fix", ("write", {"path": task.report, "content": "# Report\nnothing here now\n"}),
+                      ("plan", {"action": "update", "id": "plan-5", "fields": {"status": "done"}})),
+                 call("review", ("plan", {"action": "add", "fields": fix})), answer("review")])
+    _, contents = task.run(script)
+    self.assertEqual(contents.end.outcome, "fix round cap")
+    with open(task.report) as f:
+      self.assertIn("## Summary", f.read())            # round 0's version, with no failed checks, is handed in
+    self.assertEqual(task.memory().plan_item("plan-4").status, "done")   # finish ended it, not a cap
+
+  def test_finish_is_refused_until_the_deliverable_is_built_and_checked(self):
+    task = Task()
+    script = task.good_plan() + [call("work", ("finish", {"final_message": "too early"}))] + task.work_to_finish()
+    script += [answer("review")]
+    message, contents = task.run(script)
+    refused = [t for t in contents.tools if t.tool == "finish" and t.outcome == "error"]
+    self.assertEqual(len(refused), 1)
+    self.assertEqual(message, "Report written.")
+
   def test_the_call_limit_ends_with_a_last_chance_and_the_same_end(self):
-    task = Task([call(("search", {"words": "brief"}))] * 5, max_calls=2)
-    message, contents = task.run()
+    task = Task(max_calls=3)
+    message, contents = task.run(task.good_plan() + [call("work", ("search", {"words": "brief"}))] * 5)
     self.assertEqual(contents.end.outcome, "call limit")
-    self.assertEqual(contents.end.calls, 3)   # two calls, then the last chance
+    self.assertEqual(contents.end.calls, 4)   # three calls, then the last chance
     self.assertIn("call limit", message)
     self.assertEqual(task.copied(), ["memory.db", "state.json", "summary.md"])
 
@@ -99,19 +188,18 @@ class LoopTest(unittest.TestCase):
     class Broken(LocalSession):
       async def exec(self, command, timeout_sec=120):
         raise ConnectionError("the task container went away")
-    task = Task([])
-    message, contents = task.run(Broken("x", task.root, 6 * 3600))
+    task = Task()
+    message, contents = task.run([], Broken("x", task.root, 6 * 3600))
     self.assertTrue(contents.end.outcome.startswith("error: ConnectionError"))
     self.assertIn("error", message)
     self.assertEqual(task.copied(), ["memory.db", "state.json", "summary.md"])
 
   def test_the_first_plan_item_is_settling_precedence(self):
-    task = Task([call(("finish", {}))])
-    task.run()
-    from v6.memory.memory import Memory  # pylint: disable=import-outside-toplevel
-    memory = Memory.open(task.env["V6_MEMORY_DIR"])
-    first = memory.query("SELECT text, priority FROM plan_items ORDER BY seq LIMIT 1", 1).rows[0]
-    self.assertTrue(first[0].startswith("Settle document precedence"))
+    task = Task()
+    task.run([answer("plan")])
+    first = task.memory().plan_items()[0]
+    self.assertTrue(first.text.startswith("Settle document precedence"))
+    self.assertEqual((first.outputs, bool(first.steps), bool(first.criteria)), (["precedence"], True, True))
 
 
 if __name__ == "__main__":

@@ -30,6 +30,11 @@ Decisions:
   - Still too long after every allowed stub (rare): drop the oldest whole steps, which summary.md covers.
   - The conversation record itself is never changed; the builder only decides what goes into each request.
   - A step is one assistant message and the tool results that answer it.
+  - The size estimate is calibrated on the previous call's real input count (tokens per character of that request),
+    padded by 10%. In the $2 run, characters / 4 overstated the real size up to 2.6 times late in the run (each turn
+    carries its reasoning twice and its signatures, which count far less than text), so the builder cut at 40-50k
+    real tokens; calibrated on the call before, the estimate stayed within 0.93-1.30 of the real size on all 34
+    calls. Before the first answer of a builder, characters / 4 with the margin.
 """
 
 from __future__ import annotations
@@ -56,6 +61,8 @@ class ContextBuilder:
     self.count_tokens = count_tokens
     self.stubbed: dict[str, str] = {}   # tool call id -> its stub, kept for every later request
     self.dropped_steps = 0              # the oldest steps dropped so far, kept dropped
+    self.tokens_per_char: float | None = None   # from the last call's real input count; None until one is known
+    self.last_chars = 0                 # the size in characters of the last request built
 
   def build(self, opening: FixedOpening, conversation: list[dict[str, Any]], state_json: str,
             summary_md: str) -> BuiltRequest:
@@ -92,6 +99,7 @@ class ContextBuilder:
                       chars=len(json.dumps(dropped)), reason="over the limit after every allowed stub"))
 
     messages = request()
+    self.last_chars = self._chars(instructions, messages, opening.tools)
     return BuiltRequest(instructions=instructions, messages=messages, tools=opening.tools,
                         size_tokens=size(messages), cuts=cuts)
 
@@ -110,12 +118,23 @@ class ContextBuilder:
                reason=f"request at {size_before:,} tokens, over the {self.limit_tokens:,} limit; cutting to "
                       f"{self.target_tokens:,}")
 
+  def observe(self, real_input_tokens: int) -> None:
+    """The last request's real size, as the gateway counted it: calibrates the next estimates."""
+    if real_input_tokens > 0 and self.last_chars > 0:
+      self.tokens_per_char = real_input_tokens / self.last_chars
+
+  @staticmethod
+  def _chars(instructions: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> int:
+    return len(instructions) + len(json.dumps(messages)) + len(json.dumps(tools))
+
   def _estimate(self, instructions: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> int:
-    """The request's size in tokens: the models part's count if given, else characters / 4 with a margin."""
-    text = instructions + json.dumps(messages) + json.dumps(tools)
+    """The request's size in tokens: the models part's count if given; else calibrated on the last call's real
+    count; else characters / 4; with a margin."""
     if self.count_tokens is not None:
-      return int(self.count_tokens(text))
-    return int(len(text) / CHARS_PER_TOKEN * SAFETY_MARGIN)
+      return int(self.count_tokens(instructions + json.dumps(messages) + json.dumps(tools)))
+    chars = self._chars(instructions, messages, tools)
+    per_char = self.tokens_per_char if self.tokens_per_char is not None else 1 / CHARS_PER_TOKEN
+    return int(chars * per_char * SAFETY_MARGIN)
 
 
 def split_steps(conversation: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:

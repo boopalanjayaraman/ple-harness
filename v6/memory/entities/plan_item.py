@@ -21,9 +21,17 @@ from typing import Any
 @dataclass
 class PlanItem:
   item_id: str                    # e.g. "plan-4"
-  text: str
+  text: str                       # the goal (for the plan step's own item: the approach)
   status: str = "pending"         # pending, in progress, done, blocked
   priority: int = 0               # higher first
   depends_on: list[str] = field(default_factory=list)
   work_item: str = ""
   note: str = ""                  # short note on why (feeds summary.md)
+  kind: str = "work"              # plan (the approach), work, review, fix
+  serves: list[str] = field(default_factory=list)     # the work items and deliverable parts it serves
+  steps: list[Any] = field(default_factory=list)      # its steps in order, each naming the tool or script to use
+  inputs: list[str] = field(default_factory=list)     # what it needs: records, files, outputs of earlier items
+  outputs: list[str] = field(default_factory=list)    # what it produces: records, files, sheets
+  criteria: list[str] = field(default_factory=list)   # its acceptance criteria
+  round: int = 0                  # 0 for the first pass; the fix round that added it otherwise
+  step: int = 0                   # the last model call that worked on it

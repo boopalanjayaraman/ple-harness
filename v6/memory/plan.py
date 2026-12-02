@@ -23,16 +23,44 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from typing import Any
 
 from .entities import PlanItem
 
 PROBLEM_PRIORITY = 1000   # errors and failed hard requirements rank above any plan item
 
 
+LIST_FIELDS = ("depends_on", "serves", "steps", "inputs", "outputs", "criteria")   # kept as JSON in plan_items
+
+
+def as_list(value: Any) -> list[Any]:
+  """A list field as given: nothing is an empty list, a single value a list of one."""
+  if value is None or value == "":
+    return []
+  return list(value) if isinstance(value, (list, tuple)) else [value]
+
+
 def item_from_row(row: sqlite3.Row) -> PlanItem:
+  lists = {name: json.loads(row[name] or "[]") for name in LIST_FIELDS}
   return PlanItem(item_id=row["id"], text=row["text"], status=row["status"], priority=row["priority"],
-                  depends_on=json.loads(row["depends_on"] or "[]"), work_item=row["work_item"] or "",
-                  note=row["note"] or "")
+                  work_item=row["work_item"] or "", note=row["note"] or "", kind=row["kind"] or "work",
+                  round=row["round"] or 0, step=row["step"] or 0, **lists)
+
+
+def plan_order(conn: sqlite3.Connection) -> list[PlanItem]:
+  """Every plan item in the order the queue takes them: highest priority first, then the oldest."""
+  return [item_from_row(r) for r in conn.execute("SELECT * FROM plan_items ORDER BY priority DESC, seq")]
+
+
+def next_plan_item(conn: sqlite3.Connection) -> PlanItem | None:
+  """The next ready item of the plan itself (work and fix items; errors and failed requirements left out): the
+  highest-priority pending or in-progress item whose dependencies are done."""
+  items = plan_order(conn)
+  done = {i.item_id for i in items if i.status == "done"}
+  for item in items:
+    if item.kind in ("work", "fix") and item.status in ("pending", "in progress") and set(item.depends_on) <= done:
+      return item
+  return None
 
 
 def next_ready(conn: sqlite3.Connection) -> PlanItem | None:
