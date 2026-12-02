@@ -25,3 +25,4 @@ class FixedOpening:
   file_overview: str              # from intake
   memory_schema: str              # the memory database's tables, for the query tool
   tools: list[dict[str, Any]] = field(default_factory=list)   # the tool list, in the model API's format
+  task_packages: str = ""         # the Python packages installed in the task's container

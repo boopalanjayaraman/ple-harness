@@ -23,6 +23,12 @@ Decisions:
   - App outputs and the final message are not checked in this build (app tools are not built yet).
   - Document precedence must be settled: check fails while no document is marked governing and no precedence_none
     decision is recorded.
+  - Records behind the outputs: when a deliverable part is a register (its name says so), check fails while no
+    requirement is recorded; when one is a findings list, while no finding is recorded. The build writes these from
+    the records, so an empty memory means an empty or made-up register.
+  - A section counts as present only as a heading (a Markdown heading, a Word heading style, or a line that is just
+    the section's name) with content under it before the next heading of the same or a higher level; a mention of
+    the word elsewhere does not count. Heading wording varies, so the heading need only contain the name.
   - Each output's status in memory is set from the result: "checked" when right, "built" with the problems when not,
     "missing" when absent.
 """
@@ -54,6 +60,7 @@ async def check(spec: DeliverableSpec, session: Any, memory: Memory) -> CheckRep
     report.problems.append(CheckProblem("document precedence", "precedence not set",
                                         "no document is marked governing (record kind=precedence), and no "
                                         "precedence_none decision is recorded"))
+  report.problems += missing_records(spec, memory)
   by_name = {posixpath.basename(o.name): o for o in spec.outputs}
   for output in spec.outputs:
     if output.format in ("app", "final message"):
@@ -166,13 +173,74 @@ def check_csv(output: OutputSpec, data: bytes) -> list[CheckProblem]:
   return [CheckProblem(output.name, "missing column", c) for c in output.columns if same_name(c) not in present]
 
 
+MARKDOWN_HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+REGISTER, FINDINGS = "register", "finding"
+
+
+def missing_records(spec: DeliverableSpec, memory: Memory) -> list[CheckProblem]:
+  """A register with no requirement recorded, or a findings list with no finding recorded."""
+  # 1. The names of every part: files, sheets, sections, members.
+  names = []
+  for output in spec.outputs:
+    names += [posixpath.basename(output.name), *[s.name for s in output.sheets], *output.sections, *output.members]
+  wanted = " ".join(names).lower()
+
+  # 2. The records behind them.
+  def count(kind: str) -> int:
+    return memory.conn.execute("SELECT COUNT(*) FROM records WHERE kind = ? AND current = 1", (kind,)).fetchone()[0]
+  problems = []
+  if REGISTER in wanted and count("requirement") == 0:
+    problems.append(CheckProblem("memory", "register not recorded", "the task asks for a register, and no requirement "
+                                 "is recorded: record them (record kind=requirement) and build the register from them"))
+  if FINDINGS in wanted and count("finding") == 0:
+    problems.append(CheckProblem("memory", "findings not recorded", "the task asks for findings, and no finding is "
+                                 "recorded: record them (record kind=finding) and build the list from them"))
+  return problems
+
+
 def check_sections(output: OutputSpec, text: str) -> list[CheckProblem]:
-  """Each required section named somewhere in the text (heading wording varies, so a plain containment test)."""
-  lowered = text.lower()
-  return [CheckProblem(output.name, "missing section", s) for s in output.sections if s.lower() not in lowered]
+  """Each required section as a heading with content under it (Markdown headings, or a line that is the name)."""
+  lines = []
+  for line in text.splitlines():
+    heading = MARKDOWN_HEADING.match(line)
+    lines.append((len(heading.group(1)), heading.group(2)) if heading else (0, line))
+  return sections_missing(output, lines)
 
 
 def check_docx(output: OutputSpec, data: bytes) -> list[CheckProblem]:
+  """As check_sections, with Word's heading styles ("Heading 2" is level 2; "Title" is level 1) as headings."""
   import docx  # pylint: disable=import-outside-toplevel
-  text = "\n".join(p.text for p in docx.Document(io.BytesIO(data)).paragraphs)
-  return check_sections(output, text)
+  lines = []
+  for paragraph in docx.Document(io.BytesIO(data)).paragraphs:
+    style = paragraph.style.name if paragraph.style is not None else ""
+    level = re.search(r"Heading\s*(\d)", style)
+    lines.append((int(level.group(1)), paragraph.text) if level else (1 if style == "Title" else 0, paragraph.text))
+  return sections_missing(output, lines)
+
+
+def sections_missing(output: OutputSpec, lines: list[tuple[int, str]]) -> list[CheckProblem]:
+  """The required sections not found as a heading with content under it. lines: (heading level, text), level 0 for
+  body text; a body line that is just a section's name (numbering and a colon allowed) counts as a level-1 heading."""
+  def bare(text: str) -> str:
+    return re.sub(r"^[\d.\s]+|[:\s]+$", "", text).strip().lower()
+  names = {s.lower() for s in output.sections}
+  lines = [(1, text) if level == 0 and bare(text) in names else (level, text) for level, text in lines]
+
+  problems = []
+  for section in output.sections:
+    found = False
+    for n, (level, text) in enumerate(lines):
+      if level == 0 or section.lower() not in text.lower():
+        continue
+      # Content under it: a non-empty line before the next heading of the same or a higher level.
+      for next_level, next_text in lines[n + 1:]:
+        if next_level and next_level <= level:
+          break
+        if next_text.strip() and not next_level:
+          found = True
+          break
+      if found:
+        break
+    if not found:
+      problems.append(CheckProblem(output.name, "missing section", f"{section} (no heading with content under it)"))
+  return problems

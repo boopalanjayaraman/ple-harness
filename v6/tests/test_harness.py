@@ -194,6 +194,28 @@ class LoopTest(unittest.TestCase):
     self.assertIn("error", message)
     self.assertEqual(task.copied(), ["memory.db", "state.json", "summary.md"])
 
+  def test_no_requirement_after_eight_work_calls_raises_the_requirements_item(self):
+    task = Task()
+    script = task.good_plan() + [call("work", ("search", {"words": "brief"}))] * 8 + [
+        call("work", ("plan", {"action": "update", "id": "plan-3", "fields": {"status": "done"}}))]
+    rest = task.work_to_finish()
+    _, contents = task.run(script + [rest[0]] + rest[2:] + [answer("review")])
+    memory = task.memory()
+    self.assertEqual(memory.plan_item("plan-3").priority, 900)
+    work = [c for c in contents.calls if c.role == "work"]
+    ninth = json.dumps(reader.rebuild_request(contents, work[8].call_id)[2])
+    self.assertIn("# Work: plan-3", ninth)                      # the requirements item runs next
+    with open(os.path.join(task.env["V6_MEMORY_DIR"], "messages.jsonl")) as f:
+      self.assertIn("No requirement is recorded after 8 work calls", f.read())
+    self.assertEqual(memory.plan_item("plan-1").status, "done")   # set back to pending, then finished after
+    self.assertEqual(contents.end.outcome, "finished")
+
+  def test_the_opening_lists_the_task_containers_python_packages(self):
+    task = Task()
+    _, contents = task.run([answer("plan")])
+    task_message = reader.rebuild_request(contents, contents.calls[0].call_id)[1]["content"]
+    self.assertIn("# Python packages in the task's container\nPython 3.", task_message)
+
   def test_the_first_plan_item_is_settling_precedence(self):
     task = Task()
     task.run([answer("plan")])

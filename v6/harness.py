@@ -38,6 +38,9 @@ Decisions:
     its cap, or after three answers without a tool call.
   - "Best version": each round's output folder is kept in the task's container with its failed checks; when a cap
     ends the rounds, the one with the fewest is handed in.
+  - Records enforced: after 8 work calls with no requirement recorded (the $2 run recorded none in 34 calls), the
+    model is told, and the item that records the requirements (or a new one) goes to the top of the plan, above
+    fix items; if another item was being worked on, its stretch ends and it goes back to pending. Once per run.
 """
 
 from __future__ import annotations
@@ -59,11 +62,13 @@ from .instructions import instructions
 from .intake.entities import IntakeSettings
 from .intake.intake import run_intake
 from .intake.overview import make_overview
+from .intake.packages import list_packages
 from .loop.briefs import plan_brief, plan_sent_back, review_brief, work_brief
 from .loop.entities import Stretch, Version
 from .loop.plan_check import check_plan, deliverable_parts
 from .loop.versions import best_version, restore_version, save_version
 from .memory.bridges import install_helper
+from .memory.entities import PlanChange
 from .memory.memory import Memory
 from .memory.precedence_plan import seed_precedence_item
 from .models import Models
@@ -77,6 +82,17 @@ CONTENT_SWITCH = os.path.join(V6, "dev_trace.json")   # git-ignored: only a dev 
 MAX_NUDGES = 3
 SEND_BACK_CALLS = 3   # the calls the plan step gets to fix its plan after the check sends it back
 NUDGE = "Continue with the tools on this item. When its criteria are met, update it to done with plan."
+REQUIREMENTS_AFTER = 8          # work calls with no requirement recorded before the requirements item is raised
+REQUIREMENTS_PRIORITY = 900     # above fix items (500), below open errors and failed hard requirements (1000)
+REQUIREMENTS_NUDGE = ("No requirement is recorded after {calls} work calls. Record the requirements before more "
+                      "design work (record kind=requirement, each with its source and an exact quote): {item} is now "
+                      "at the top of the plan.")
+REQUIREMENTS_ITEM = {"text": "Record the requirements", "kind": "work", "serves": [], "inputs": ["task files"],
+                     "outputs": ["requirements"],
+                     "steps": ["search the governing documents for the rules on each work item and deliverable",
+                               "read the pages found", "record kind=requirement for each rule, with its source and "
+                               "an exact quote"],
+                     "criteria": ["every hard rule that applies to a work item or a deliverable is recorded"]}
 LAST_CHANCE = ("A limit has stopped the work. No deliverable exists yet: build the deliverables now from what is on "
                "disk (one run of your build script, or write them directly), then call finish.")
 OUTCOMES = {NoAnswer.BUDGET: "cost limit", NoAnswer.TIME_UP: "time limit", NoAnswer.REJECTED: "error: call rejected",
@@ -103,6 +119,8 @@ class Run:
     self.final_message = ""
     self.versions: list[Version] = []
     self.now: dict[str, Any] = {}   # the current stretch, shown in state.json
+    self.work_calls = 0          # calls in work and fix stretches so far
+    self.requirements_raised = False
 
   async def go(self) -> str:
     """Start, plan, work and review in rounds, hand in; the same end on every way out."""
@@ -154,7 +172,8 @@ class Run:
     # 4. The fixed opening of every request.
     self.opening = FixedOpening(instructions=instructions(settings.task_mem_dir), task_instruction=session.instruction,
                                 file_overview=make_overview(self.memory, settings.overview_tokens),
-                                memory_schema=self.memory.schema_text(), tools=openai_tools(self.layer.list_tools()))
+                                memory_schema=self.memory.schema_text(), tools=openai_tools(self.layer.list_tools()),
+                                task_packages=await list_packages(session))
 
   # ------------------------------------------------------------------------------------------ plan step
   async def _plan_step(self) -> None:
@@ -237,6 +256,9 @@ class Run:
       if reason == "finished":
         self.memory.plan_update(item.item_id, {"status": "done", "note": "finish accepted: built and checked"})
         return
+      if reason == "requirements raised":
+        self.memory.plan_update(item.item_id, {"status": "pending"})
+        continue
       after = self.memory.plan_item(item.item_id)
       if after and after.status not in ("done", "blocked") and not self.stopped:
         self.memory.plan_update(item.item_id, {"status": "blocked", "note": f"stretch ended: {reason}"})
@@ -286,6 +308,8 @@ class Run:
         return "run limit"
       self._remember(conversation, reply.message)
       builder.observe(reply.input_tokens)
+      if stretch.mode == "work":
+        self.work_calls += 1
 
       # 3. No tool calls: the plan step and the review are done; work gets a nudge, at most three in a row.
       if not reply.tool_calls:
@@ -301,11 +325,35 @@ class Run:
       # 4. Its tool calls, then a checkpoint; finish, or the item done or blocked, ends the stretch.
       if await self._run_tools(conversation, reply, call_id):
         return "finished"
+      if stretch.mode == "work" and self._raise_requirements(conversation, stretch):
+        return "requirements raised"
       self.memory.save_checkpoint({"calls": self.calls, "stretch": stretch.label, "messages": "messages.jsonl"})
       if stretch.item_id:
         item = self.memory.plan_item(stretch.item_id)
         if item is None or item.status in ("done", "blocked"):
           return f"item {item.status if item else 'removed'}"
+
+  def _raise_requirements(self, conversation: list[dict[str, Any]], stretch: Stretch) -> bool:
+    """After REQUIREMENTS_AFTER work calls with no requirement recorded: the nudge, and the requirements item at the
+    top of the plan. True when the stretch must end so that item runs next."""
+    # 1. Acted on once, when the work calls (counted in _stretch) reach the mark with none recorded.
+    recorded = self.memory.conn.execute("SELECT COUNT(*) FROM records WHERE kind = 'requirement' AND current = 1")
+    if self.requirements_raised or self.work_calls < REQUIREMENTS_AFTER or recorded.fetchone()[0]:
+      return False
+    self.requirements_raised = True
+
+    # 2. The item that records the requirements, or a new one, at the top.
+    item = next((i for i in self.memory.plan_items() if i.kind in ("work", "fix") and i.status != "done"
+                 and any("requirement" in str(o).lower() for o in i.outputs)), None)
+    if item is None:
+      item = self.memory.plan(PlanChange("add", fields=dict(REQUIREMENTS_ITEM)))
+    self.memory.plan_update(item.item_id, {"priority": REQUIREMENTS_PRIORITY, "status": "pending"
+                                           if item.item_id != stretch.item_id else "in progress"})
+
+    # 3. The model is told; another item's stretch ends so the requirements item runs next.
+    self._remember(conversation, {"role": "user", "content": REQUIREMENTS_NUDGE.format(calls=self.work_calls,
+                                                                                      item=item.item_id)})
+    return item.item_id != stretch.item_id
 
   # ------------------------------------------------------------------------------------------ budgets
   def _run_limit_reached(self) -> bool:

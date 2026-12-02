@@ -69,7 +69,9 @@ class ContextBuilder:
     """The request for the next call: messages in order, its estimated size, and the cuts made for it."""
     # 1. The fixed parts: the opening, and the state at the end.
     instructions = f"{opening.instructions}\n\n{opening.memory_schema}"
-    task = {"role": "user", "content": f"# The task\n{opening.task_instruction}\n\n# Task files\n{opening.file_overview}"}
+    packages = f"\n\n# Python packages in the task's container\n{opening.task_packages}" if opening.task_packages else ""
+    task = {"role": "user", "content": f"# The task\n{opening.task_instruction}\n\n# Task files\n{opening.file_overview}"
+                                       f"{packages}"}
     state = {"role": "user", "content": f"# state.json\n{state_json}\n\n# summary.md\n{summary_md}"}
 
     # 2. The conversation as steps, with the stable cuts made before applied again.

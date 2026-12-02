@@ -149,7 +149,7 @@ async def copy_out(session: Any, path: str, size: int, parts_dir: str) -> bytes:
 
 
 def store(memory: Memory, extracted: Any) -> None:
-  """One converted file into memory: its document entry, then its pages and tables."""
+  """One converted file into memory: its document entry, then its pages, tables and drawing geometry."""
   extracted.document.pages = extracted.document.pages or len(extracted.pages)
   doc_id = memory.add_document(extracted.document)
   for page in extracted.pages:
@@ -158,6 +158,9 @@ def store(memory: Memory, extracted: Any) -> None:
   for table in extracted.tables:
     table.document_id = doc_id
     memory.add_table(table)
+  for item in extracted.geometry:
+    item.document_id = doc_id
+    memory.add_geometry(item)
 
 
 def flag_versions(memory: Memory) -> list[str]:

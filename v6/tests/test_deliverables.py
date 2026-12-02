@@ -143,6 +143,32 @@ class DeliverablesTest(unittest.TestCase):
     self.assertIn("will not open", kinds(task.run()[2]))
 
 
+  def test_a_section_counts_only_as_a_heading_with_content_under_it(self):
+    task = Package()
+    report = os.path.join(task.output, "report.md")
+    cases = {"# Study\n## Recommendation\nCEDB.\nCosts are in the table.\n": True,     # the word, no heading
+             "# Study\n## Recommendation\nCEDB.\n## Costs\n\n## Notes\nx\n": True,     # a heading, nothing under it
+             "# Study\n## Recommendation\nCEDB.\n## 4. Costs\n### C01\n120 USD\n": False,  # content in a sub-section
+             "Recommendation:\nCEDB.\nCosts\nTable.\n": False}                          # plain-text headings
+    for text, missing in cases.items():
+      with open(report, "w") as f:
+        f.write(text)
+      problems = [p for p in task.run()[2].problems if p.kind == "missing section"]
+      self.assertEqual(bool(problems), missing, text)
+
+  def test_a_register_or_findings_list_needs_records_behind_it(self):
+    task = Package()
+    task.memory.set_deliverable(DeliverableEntry(name=f"{task.output}/register.csv", format="csv",
+                                                 expected={"columns": ["id"]}))
+    task.memory.set_deliverable(DeliverableEntry(name=f"{task.output}/report.md", format="md",
+                                                 expected={"sections": ["Recommendation", "Costs", "Findings"]}))
+    self.assertTrue({"register not recorded", "findings not recorded"} <= kinds(task.run()[2]))
+    for kind in ("requirement", "finding"):
+      task.memory.conn.execute("INSERT INTO records (id, kind, version, current, fields) VALUES (?, ?, 1, 1, '{}')",
+                               (f"{kind}-1", kind))
+    task.memory.conn.commit()
+    self.assertFalse({"register not recorded", "findings not recorded"} & kinds(task.run()[2]))
+
   def test_check_fails_while_precedence_is_not_settled(self):
     task = Package()
     task.memory.conn.execute("UPDATE records SET current = 0 WHERE kind = 'precedence_none'")
