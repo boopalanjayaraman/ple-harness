@@ -19,11 +19,12 @@ from .context_cut import ContextCut
 from .graded import Graded
 from .message_entry import MessageEntry
 from .model_call import ModelCall
+from .plan_record import PlanRecord
 from .run_end import RunEnd
 from .run_log_contents import RunLogContents
 from .run_start import RunStart
 from .tool_call import ToolCall
 from .tool_list_entry import ToolListEntry
 
-__all__ = ["ContextBuild", "ContextCut", "Graded", "MessageEntry", "ModelCall", "RunEnd", "RunLogContents", "RunStart",
+__all__ = ["ContextBuild", "ContextCut", "Graded", "MessageEntry", "ModelCall", "PlanRecord", "RunEnd", "RunLogContents", "RunStart",
            "ToolCall", "ToolListEntry"]

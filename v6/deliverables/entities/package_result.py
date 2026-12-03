@@ -23,3 +23,4 @@ class PackageResult:
   members: list[str] = field(default_factory=list)
   size: int = 0
   missing: list[str] = field(default_factory=list)        # members the spec names that were not there
+  kept: bool = False              # True when members were missing and the existing zip was left as it was

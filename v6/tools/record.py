@@ -24,11 +24,12 @@ the next accepted record closes it.
 
 from __future__ import annotations
 
-import json
+import posixpath
 from typing import Any
 
 from .entities import ToolContext, ToolOutput, ToolSpec
 
+from ..deliverables.spec import FINAL_MESSAGE
 from ..deliverables.spec_shape import shape_problems
 from ..memory.entities import DeliverableEntry
 from ..memory.memory import KINDS, record_from_fields
@@ -37,16 +38,31 @@ SPEC = ToolSpec(name="record", description="Add or update a requirement, fact, f
                 "work_item, precedence, precedence_none or deliverable, with its source and an exact quote.",
                 fields={"kind": ("string", "requirement, fact, finding, decision, calculation, work_item, "
                                            "precedence, precedence_none, deliverable"),
-                        "id": ("string", "to update an existing record"),
-                        "fields": ("object", "the record's fields; source = {document, page, clause} and quote"),
+                        "id": ("string", "only to update a record that exists; never on a new record"),
+                        "fields": ("object", "the kind's fields, as listed under Record fields"),
                         "confirm": ("boolean", "keep it despite a precedence warning")},
                 required=["kind", "fields"])
+
+
+def absolute_paths(fields: dict[str, Any], task_root: str) -> dict[str, Any]:
+  """A deliverable's path and template under the task's folder when given relative (a relative path was read from
+  another folder in the Dec 2 run); "final message" and app targets stay as they are."""
+  def under_root(path: Any) -> Any:
+    if not isinstance(path, str) or not path or path.startswith("/") or path == FINAL_MESSAGE or ":" in path:
+      return path
+    return posixpath.join(task_root.rstrip("/"), path)
+  fields = dict(fields)
+  fields["name"] = under_root(fields.get("name", ""))
+  if isinstance(fields.get("expected"), dict) and "template" in fields["expected"]:
+    fields["expected"] = {**fields["expected"], "template": under_root(fields["expected"]["template"])}
+  return fields
 
 
 async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
   kind, fields = str(args["kind"]), dict(args.get("fields") or {})
   # 1. A deliverable entry: what the task asks to hand in (deliverable preparation reads these).
   if kind == "deliverable":
+    fields = absolute_paths(fields, ctx.task_root)
     problems = shape_problems(fields.get("name", ""), fields.get("expected", {}))
     if problems:
       return ToolOutput(text="", ok=False, error="deliverable not recorded: " + "; ".join(problems), error_key="record")
@@ -58,13 +74,18 @@ async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
 
   # 2. A record: added, or a new version of an existing one.
   confirmed = bool(args.get("confirm"))
+  if args.get("id") and not ctx.memory.conn.execute("SELECT 1 FROM records WHERE id = ?", (str(args["id"]),)).fetchone():
+    return ToolOutput(text="", ok=False, error=f"no record {args['id']}: give an id only to update a record that "
+                      "exists; to add a new one, leave id out", error_key="record")
   if args.get("id"):
     result = ctx.memory.update_record(str(args["id"]), fields, confirmed=confirmed)
   else:
     try:
       result = ctx.memory.add_record(record_from_fields(kind, fields), confirmed=confirmed)
     except TypeError as exc:
-      return ToolOutput(text="", ok=False, error=f"bad fields for a {kind}: {exc}", error_key="record")
+      takes = ", ".join(KINDS[kind][0].__dataclass_fields__)
+      return ToolOutput(text="", ok=False, error=f"bad fields for a {kind}: {exc}; a {kind} takes: {takes}",
+                        error_key="record")
 
   # 3. A warning to confirm is an answer, not a failure; a rejection is a failure.
   if result.warning:

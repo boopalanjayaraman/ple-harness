@@ -18,7 +18,8 @@ Decisions:
   - Spacing and line breaks are ignored (all whitespace removed on both sides), and so is letter case: text
     extraction breaks lines and spaces differently from what a reader copies.
   - A document is found by its exact path, or by the end of its path when that is unique ("spec.pdf" for
-    "docs/spec.pdf"); a page by its location, where a bare number means that page ("12" = "p12").
+    "docs/spec.pdf"); a page by its location, where a bare number means that page ("12" = "p12"), or, when the
+    document has no page of that name (a workbook's pages are its sheets, "sheet Rates"), its n-th page in order.
 """
 
 from __future__ import annotations
@@ -58,6 +59,11 @@ def check_quote(conn: sqlite3.Connection, document: str, page: str, quote: str) 
     return reason
   location = f"p{page}" if page.isdigit() else page
   rows = conn.execute("SELECT text FROM pages WHERE document_id = ? AND location = ?", (doc_id, location)).fetchall()
+  # A page number with no page of that name (a workbook's sheets are "sheet Rates"): the document's n-th page.
+  if not rows and page.isdigit():
+    nth = conn.execute("SELECT location, text FROM pages WHERE document_id = ? ORDER BY id LIMIT 1 OFFSET ?",
+                       (doc_id, max(int(page) - 1, 0))).fetchall()
+    rows, location = [(r[1],) for r in nth], (nth[0][0] if nth else location)
   if not rows:
     return f"page {page} not found in {document}"
 

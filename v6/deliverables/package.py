@@ -20,6 +20,8 @@ Decisions:
     zip's root unless the spec gives a folder.
   - The zip is built inside the task's container with Python's standard zipfile, so no file has to travel; each
     rebuild replaces the previous zip.
+  - Rebuilt only when every member is present beside it: otherwise the zip is left as it is and the missing members
+    are reported (a model that writes its members straight into the zip would lose them to a rebuild).
 """
 
 from __future__ import annotations
@@ -36,11 +38,15 @@ import json, os, sys, zipfile
 target, members = sys.argv[1], json.loads(sys.argv[2])
 folder = os.path.dirname(target)
 present = [m for m in members if os.path.isfile(os.path.join(folder, m))]
+missing = [m for m in members if m not in present]
+if missing and os.path.isfile(target):
+    print(json.dumps({'members': [], 'missing': missing, 'size': os.path.getsize(target), 'kept': True}))
+    sys.exit(0)
 with zipfile.ZipFile(target + '.tmp', 'w', zipfile.ZIP_DEFLATED) as z:
     for m in present:
         z.write(os.path.join(folder, m), m)
 os.replace(target + '.tmp', target)
-print(json.dumps({'members': present, 'missing': [m for m in members if m not in present], 'size': os.path.getsize(target)}))
+print(json.dumps({'members': present, 'missing': missing, 'size': os.path.getsize(target), 'kept': False}))
 " '''
 
 
@@ -56,5 +62,6 @@ async def package(spec: DeliverableSpec, session: Any) -> list[PackageResult]:
     if reply.get("exit_code") != 0:
       raise OSError(f"could not build {output.name}: {reply.get('output', '')[-300:]}")
     made = json.loads(reply["output"].strip().splitlines()[-1])
-    results.append(PackageResult(path=output.name, members=made["members"], size=made["size"], missing=made["missing"]))
+    results.append(PackageResult(path=output.name, members=made["members"], size=made["size"], missing=made["missing"],
+                                 kept=made["kept"]))
   return results

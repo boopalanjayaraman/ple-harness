@@ -44,18 +44,23 @@ SPEC = ToolSpec(name="plan", description="Add, update, reorder or block a plan i
 
 
 async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
-  # 1. The change; in the review, an added item is a fix item at the top, in the next round.
+  # 1. Errors are not plan items: they close when the step that failed succeeds.
+  if str(args.get("id") or "").startswith("error-"):
+    return ToolOutput(text="", ok=False, error="errors are not plan items: an error closes by itself when the step "
+                      "that failed succeeds", error_key="plan")
+
+  # 2. The change; in the review, an added item is a fix item at the top, in the next round.
   fields = dict(args.get("fields") or {})
   if ctx.mode == "review" and args["action"] == "add":
     fields.update(kind="fix", priority=FIX_PRIORITY, round=ctx.round + 1)
   item = ctx.memory.plan(PlanChange(action=str(args["action"]), item_id=str(args.get("id") or ""), fields=fields))
-  ready = ctx.memory.next_ready()
+  ready = ctx.memory.next_plan_item()
   text = f"{item.item_id} [{item.kind}, {item.status}, priority {item.priority}] {item.text}"
   text += f"\nnext ready: {ready.item_id}: {ready.text}" if ready else "\nnext ready: none"
 
-  # 2. In a work stretch, the plan check again, as a note.
+  # 3. In a work stretch, the plan check again, as a note.
   if ctx.mode == "work":
     report = check_plan(ctx.memory, await load_spec(ctx.memory, ctx.session, ctx.workspace))
     if not report.ok:
       text += "\nplan check: " + "; ".join(report.problems[:5])
-  return ToolOutput(text=text)
+  return ToolOutput(text=text, error_key="plan")   # a good plan call closes an earlier refused one

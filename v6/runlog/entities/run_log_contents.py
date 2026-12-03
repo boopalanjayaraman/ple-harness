@@ -20,6 +20,7 @@ from typing import Any
 from .context_build import ContextBuild
 from .graded import Graded
 from .model_call import ModelCall
+from .plan_record import PlanRecord
 from .run_end import RunEnd
 from .run_start import RunStart
 from .tool_call import ToolCall
@@ -33,6 +34,7 @@ class RunLogContents:
   calls: list[ModelCall] = field(default_factory=list)
   tools: list[ToolCall] = field(default_factory=list)
   builds: list[ContextBuild] = field(default_factory=list)
+  plans: list[PlanRecord] = field(default_factory=list)
   messages: dict[str, dict[str, Any]] = field(default_factory=dict)       # message id -> message
   tool_lists: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
   end: RunEnd | None = None

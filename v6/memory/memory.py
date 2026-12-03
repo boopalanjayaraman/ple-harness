@@ -575,6 +575,12 @@ def record_from_fields(kind: str, fields: dict[str, Any]) -> AnyRecord:
     fields["source"] = Source(**fields["source"])
   if "sources" in fields:
     fields["sources"] = [Source(**s) if isinstance(s, dict) else s for s in fields["sources"]]
+  # Quotes as text: models sometimes send {"quote": "..."} for each (the Dec 2 run crashed on it).
+  if "quotes" in fields:
+    fields["quotes"] = [str(q.get("quote") or q.get("text") or "") if isinstance(q, dict) else str(q)
+                        for q in fields["quotes"]]
+  if isinstance(fields.get("quote"), dict):
+    fields["quote"] = str(fields["quote"].get("quote") or fields["quote"].get("text") or "")
   if kind == "decision" and fields.get("source") is None:
     fields["source"] = None
   return KINDS[kind][0](**fields)

@@ -297,5 +297,17 @@ class PrecedenceTest(unittest.TestCase):
     self.assertEqual(rows, 3)
 
 
+
+class RecordFieldsTest(unittest.TestCase):
+
+  def test_the_record_fields_text_names_every_field_of_every_kind(self):
+    from v6.memory.memory import KINDS  # pylint: disable=import-outside-toplevel
+    from v6.memory.record_fields import RECORD_FIELDS  # pylint: disable=import-outside-toplevel
+    for kind, (cls, _, _) in KINDS.items():
+      block = RECORD_FIELDS.split(f"- {kind}:")[1].split("\n- ")[0]
+      for name in cls.__dataclass_fields__:
+        self.assertIn(name, block, f"{kind}.{name}")
+
+
 if __name__ == "__main__":
   unittest.main()

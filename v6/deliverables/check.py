@@ -15,7 +15,8 @@
 """check: the deliverables against the spec (PRD-8). Runs in the harness's own container on copies of the outputs.
 
 Finds: a missing file, a missing sheet (a renamed sheet shows as missing), a missing column, a value where a live
-formula is required, a file that will not open, a zip member in a subfolder or missing.
+formula is required, a required row missing (rows keyed by their first columns), a file that will not open, a zip
+member in a subfolder or missing.
 
 Decisions:
   - Column names are compared ignoring case, spaces, "_" and "-", as graders commonly do.
@@ -164,6 +165,15 @@ def check_workbook(output: OutputSpec, data: bytes) -> list[CheckProblem]:
           problems.append(CheckProblem(output.name, "formula not live",
                                        f"{sheet_spec.name}!{cell.coordinate} ({column}) holds a value, not a formula"))
           break
+
+    # 4. Required rows: each key's values in the sheet's first columns, in some data row.
+    present = {tuple(str(v).strip() if v is not None else "" for v in row[:width])
+               for width in {len(k) for k in sheet_spec.rows}
+               for row in sheet.iter_rows(min_row=2, values_only=True)}
+    missing = [k for k in sheet_spec.rows if tuple(str(v).strip() for v in k) not in present]
+    if missing:
+      problems.append(CheckProblem(output.name, "missing row", f"{sheet_spec.name}: {len(missing)} required rows "
+                                   f"missing, e.g. {', '.join('/'.join(k) for k in missing[:5])}"))
   return problems
 
 

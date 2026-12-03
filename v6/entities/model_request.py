@@ -32,6 +32,8 @@ class ModelRequest:
   tools: list[dict[str, Any]] = field(default_factory=list)   # tools the model may call (none: it answers in words)
   tool_choice: str = ""             # "none": the tools stay listed, but the model must answer in words (wrap-up)
   call_id: str = ""                 # the run log's id for this call, made by the loop (links context builds and tools)
+  plan_item: str = ""               # the plan item the call's stretch works on, for the run log
+  round: int = 0                    # the fix round, for the run log
 
   def check(self) -> None:
     """Raises ValueError for a request the model layer must not send. Every call states its thinking level."""

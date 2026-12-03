@@ -32,6 +32,7 @@ SHAPES = {
     "columns": "a list of column names",
     "sheets": 'a list of {"name": sheet name, "header": [column names]}',
     "live_formulas": '{sheet name: [column names that must hold formulas]}',
+    "rows": "{sheet name: [[the values of the sheet's first columns for one required row], ...]}",
 }
 
 
@@ -61,6 +62,11 @@ def shape_problems(name: str, expected: Any) -> list[str]:
                                             and text_list(s.get("header", [])) for s in sheets)
     if not good:
       problems.append(f"sheets must be {SHAPES['sheets']}")
+  if "rows" in expected:
+    rows = expected["rows"]
+    if not (isinstance(rows, dict) and all(isinstance(keys, list) and all(text_list(k) for k in keys)
+                                           for keys in rows.values())):
+      problems.append(f"rows must be {SHAPES['rows']}")
   if "live_formulas" in expected:
     live = expected["live_formulas"]
     if not (isinstance(live, dict) and all(text_list(v) for v in live.values())):

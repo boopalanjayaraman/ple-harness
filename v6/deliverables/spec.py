@@ -72,11 +72,13 @@ async def load_spec(memory: Memory, session: Any, workspace: str) -> Deliverable
       continue
     expected = entry.expected
     live = expected.get("live_formulas") or {}
+    keys = expected.get("rows") or {}
     output = OutputSpec(name=entry.name, format=entry.format, template=expected.get("template", ""),
                         columns=list(expected.get("columns") or []), sections=list(expected.get("sections") or []),
                         members=list(expected.get("members") or []),
                         sheets=[SheetSpec(name=s["name"], header=list(s.get("header") or []),
-                                          live_formula_columns=list(live.get(s["name"], [])))
+                                          live_formula_columns=list(live.get(s["name"], [])),
+                                          rows=list(keys.get(s["name"], [])))
                                 for s in expected.get("sheets") or []])
 
     # 2. The template's sheets, where the entry names one.
@@ -86,6 +88,7 @@ async def load_spec(memory: Memory, session: Any, workspace: str) -> Deliverable
       for sheet in template_sheets(local):
         if sheet.name not in given:
           sheet.live_formula_columns = list(live.get(sheet.name, []))
+          sheet.rows = list(keys.get(sheet.name, []))
           output.sheets.append(sheet)
         elif not given[sheet.name].header:
           given[sheet.name].header = sheet.header

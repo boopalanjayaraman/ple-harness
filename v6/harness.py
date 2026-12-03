@@ -38,6 +38,14 @@ Decisions:
     its cap, or after three answers without a tool call.
   - "Best version": each round's output folder is kept in the task's container with its failed checks; when a cap
     ends the rounds, the one with the fewest is handed in.
+  - One set of instructions per step kind (plan, work, review; fix items use work's), each fixed for every call of
+    its kind; the step's brief carries what varies (which item of how many, the plan as a checklist, the round).
+  - The plan step is given the task's instruction labelled as such, every document's headings, the templates'
+    sheets and headers and every record kind's fields, so it plans without reading; a plan sent back always gets its
+    few calls; once the plan passes, code builds the deliverable's skeleton (scaffold).
+  - The outcome says what happened: "finished" only when the last review adds nothing and no item is pending and
+    the check passes; otherwise "fix round cap" or "work budget used", and the best version is handed in.
+  - The plan is written to the run log after the plan step, after a send-back, after each round and at the end.
   - Records enforced: after 8 work calls with no requirement recorded (the $2 run recorded none in 34 calls), the
     model is told, and the item that records the requirements (or a new one) goes to the top of the plan, above
     fix items; if another item was being worked on, its stretch ends and it goes back to pending. Once per run.
@@ -45,6 +53,7 @@ Decisions:
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import shlex
@@ -56,12 +65,13 @@ from .context.builder import ContextBuilder
 from .context.entities import FixedOpening
 from .deliverables.check import check
 from .deliverables.package import package
+from .deliverables.scaffold import scaffold
 from .deliverables.spec import load_spec
 from .entities import LoopSettings, ModelRequest, NoAnswer
 from .instructions import instructions
 from .intake.entities import IntakeSettings
 from .intake.intake import run_intake
-from .intake.overview import make_overview
+from .intake.overview import make_overview, templates_text
 from .intake.packages import list_packages
 from .loop.briefs import plan_brief, plan_sent_back, review_brief, work_brief
 from .loop.entities import Stretch, Version
@@ -71,9 +81,11 @@ from .memory.bridges import install_helper
 from .memory.entities import PlanChange
 from .memory.memory import Memory
 from .memory.precedence_plan import seed_precedence_item
+from .memory.record_fields import RECORD_FIELDS
 from .models import Models
 from .runlog import entities as log
 from .runlog.memory_copy import copy_memory
+from .runlog.work_copy import copy_work
 from .runlog.writer import RunLog, now
 from .tools.layer import ToolLayer, openai_tools
 
@@ -169,11 +181,14 @@ class Run:
     if getattr(session, "mcp_servers", None):
       await self._note("this task offers app tools; they are not available in this build")
 
-    # 4. The fixed opening of every request.
-    self.opening = FixedOpening(instructions=instructions(settings.task_mem_dir), task_instruction=session.instruction,
-                                file_overview=make_overview(self.memory, settings.overview_tokens),
-                                memory_schema=self.memory.schema_text(), tools=openai_tools(self.layer.list_tools()),
-                                task_packages=await list_packages(session))
+    # 4. The fixed opening of every request, one per step kind (its own instructions; the rest the same).
+    overview = make_overview(self.memory, settings.overview_tokens)
+    packages = await list_packages(session)
+    self.openings = {kind: FixedOpening(instructions=instructions(kind, settings.task_mem_dir),
+                                        task_instruction=session.instruction, file_overview=overview,
+                                        memory_schema=f"{self.memory.schema_text()}\n\n{RECORD_FIELDS}",
+                                        tools=openai_tools(self.layer.list_tools()), task_packages=packages)
+                     for kind in ("plan", "work", "review")}
 
   # ------------------------------------------------------------------------------------------ plan step
   async def _plan_step(self) -> None:
@@ -181,26 +196,33 @@ class Run:
     # 1. The plan step's stretch, within its calls and its share of the cost.
     item = self.precedence_item
     stretch = Stretch(mode="plan", phase="plan", label="plan step", max_calls=self.settings.plan_calls,
-                      brief=plan_brief(f"{item.item_id} ({item.text[:60]}...)"))
+                      brief=plan_brief(f"{item.item_id} ({item.text[:60]}...)", templates_text(self.memory)))
     conversation = [{"role": "user", "content": stretch.brief}]
     builder = ContextBuilder(limit_tokens=self.settings.context_limit)
     await self._stretch(stretch, conversation, builder, self._plan_budget_left)
     if self.stopped:
       return
 
-    # 2. The check; once sent back with the reasons if it fails.
+    # 2. The check; once sent back with the reasons if it fails. The send-back always gets its few calls, even when
+    #    the plan's share of the budget is spent (on Dec 2 it had none left).
     report = check_plan(self.memory, await load_spec(self.memory, self.session, self.settings.memory_dir))
     await self._note(f"plan check: {len(report.problems)} problems")
+    await self._log_plan("plan step", report)
     if not report.ok:
       self._remember(conversation, {"role": "user", "content": plan_sent_back(report)})
       stretch.max_calls = SEND_BACK_CALLS
-      await self._stretch(stretch, conversation, builder, self._plan_budget_left)
+      await self._stretch(stretch, conversation, builder, lambda: True)
       report = check_plan(self.memory, await load_spec(self.memory, self.session, self.settings.memory_dir))
       await self._note(f"plan check after the send-back: {len(report.problems)} problems")
+      await self._log_plan("send-back", report)
 
-    # 3. The approach is settled; work starts.
+    # 3. The approach is settled; once the plan passes, code builds the deliverable's skeleton; work starts.
     for approach in [i for i in self.memory.plan_items() if i.kind == "plan" and i.status != "done"]:
       self.memory.plan_update(approach.item_id, {"status": "done"})
+    if report.ok and not self.stopped:
+      built = await scaffold(await load_spec(self.memory, self.session, self.settings.memory_dir), self.session,
+                             self.memory)
+      await self._note(f"scaffold: {len(built.written)} written, {len(built.left)} left")
 
   # ------------------------------------------------------------------------------------------ work and review
   async def _rounds(self) -> None:
@@ -211,16 +233,21 @@ class Run:
       await self._work(round_number)
       self.versions.append(await save_version(self.session, self.output, self._versions_dir(), round_number,
                                               await self._failed_checks()))
+      await self._log_plan(f"round {round_number}")
       if self.stopped:
         break
 
-      # 2. The review: no fix items means the work is handed in.
+      # 2. The review: no fix items means the work is handed in, unless items are still pending or the check still
+      #    fails (then the outcome says so, and the best version is handed in).
       added = await self._review(round_number)
       if self.stopped:
         break
       if added == 0:
-        self.outcome = "finished"
-        return
+        if not await self._work_left():
+          self.outcome = "finished"
+          return
+        self.outcome = "fix round cap" if round_number >= self.settings.fix_rounds else "work budget used"
+        break
       round_number += 1
       if round_number > self.settings.fix_rounds:
         self.outcome = "fix round cap"
@@ -398,7 +425,8 @@ class Run:
       state = f.read()
     with open(views.summary_path, encoding="utf8") as f:
       summary = f.read()
-    built = builder.build(self.opening, conversation, state, summary)
+    built = builder.build(self.openings["work" if stretch.mode == "work" else stretch.mode], conversation, state,
+                          summary)
     call_id = str(uuid.uuid4())
     await self.run_log.context_build(log.ContextBuild(
         call_id=call_id, size_tokens=built.size_tokens, limit_tokens=self.settings.context_limit,
@@ -407,7 +435,8 @@ class Run:
     # 2. The call (the same thinking level on every call).
     self.calls += 1
     reply = await self.models.call(ModelRequest(built.instructions, built.messages, stretch.label, stretch.phase,
-                                                self.settings.level, built.tools, call_id=call_id))
+                                                self.settings.level, built.tools, call_id=call_id,
+                                                plan_item=stretch.item_id, round=self.now.get("round", 0)))
     if not reply.ok:
       self.stopped = True
       self.outcome = OUTCOMES.get(reply.no_answer, f"error: {reply.no_answer}")
@@ -442,6 +471,25 @@ class Run:
     conversation.append(message)
     with open(os.path.join(self.settings.memory_dir, "messages.jsonl"), "a", encoding="utf8") as f:
       f.write(json.dumps(message, default=str) + "\n")
+
+  async def _work_left(self) -> bool:
+    """True when a work or fix item is still pending or in progress, or the deliverable check still fails."""
+    pending = [i for i in self.memory.plan_items() if i.kind in ("work", "fix")
+               and i.status in ("pending", "in progress")]
+    return bool(pending) or await self._failed_checks() > 0
+
+  async def _log_plan(self, event: str, report: Any = None) -> None:
+    """One plan record in the run log: the check's result, the counts, and (dev runs) the approach and items."""
+    if report is None:
+      report = check_plan(self.memory, await load_spec(self.memory, self.session, self.settings.memory_dir))
+    items = self.memory.plan_items()
+    counts: dict[str, int] = {}
+    for item in items:
+      counts[f"{item.kind} {item.status}"] = counts.get(f"{item.kind} {item.status}", 0) + 1
+    approach = " / ".join(i.text for i in items if i.kind == "plan")
+    await self.run_log.plan(log.PlanRecord(event=event, check_passed=report.ok, problem_count=len(report.problems),
+                                           counts=counts, problems=list(report.problems), approach=approach,
+                                           items=[dataclasses.asdict(i) for i in items if i.kind != "plan"]))
 
   # ------------------------------------------------------------------------------------------ versions
   def _versions_dir(self) -> str:
@@ -502,15 +550,26 @@ class Run:
     self.session.final_message = self.final_message
 
   async def _end(self) -> None:
-    """The run log's end and the dev-run memory copy, whatever happened."""
-    try:
-      await self.run_log.end(log.RunEnd(time=now(), outcome=self.outcome, calls=0, input_tokens=0, cached_tokens=0,
-                                        output_tokens=0, thinking_tokens=0, cost_usd=0.0))
-      if self.memory is not None:
-        self.memory.write_views({"calls": self.calls, "outcome": self.outcome})
-        await copy_memory(self.run_log, self.memory)
-    except Exception as exc:  # pylint: disable=broad-except
-      await self._note(f"v6 end: {type(exc).__name__}: {exc}")
+    """The plan's last record, the run log's end, and the dev-run copies, whatever happened; each step on its own,
+    so one failing (the task container gone) does not skip the others."""
+    async def guarded(name: str, step: Any) -> None:
+      try:
+        await step()
+      except Exception as exc:  # pylint: disable=broad-except
+        await self._note(f"v6 end, {name}: {type(exc).__name__}: {exc}")
+
+    async def views_and_memory() -> None:
+      self.memory.write_views({"calls": self.calls, "outcome": self.outcome})
+      await copy_memory(self.run_log, self.memory)
+
+    if self.memory is not None:
+      await guarded("plan record", lambda: self._log_plan("run end"))
+    await guarded("run end", lambda: self.run_log.end(log.RunEnd(
+        time=now(), outcome=self.outcome, calls=0, input_tokens=0, cached_tokens=0, output_tokens=0,
+        thinking_tokens=0, cost_usd=0.0)))
+    if self.memory is not None:
+      await guarded("memory copy", views_and_memory)
+      await guarded("working folder copy", lambda: copy_work(self.run_log, self.session, self.settings.task_mem_dir))
     if not self.final_message:
       self.final_message = f"The run ended ({self.outcome})."
 

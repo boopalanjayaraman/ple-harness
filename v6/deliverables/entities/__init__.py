@@ -19,10 +19,11 @@ from .check_report import CheckReport
 from .deliverable_spec import DeliverableSpec
 from .output_spec import OutputSpec
 from .package_result import PackageResult
+from .scaffold_result import ScaffoldResult
 from .sheet_spec import SheetSpec
 from .template_file import TemplateFile
 from .writer_content import WriterContent
 from .written_file import WrittenFile
 
-__all__ = ["CheckProblem", "CheckReport", "DeliverableSpec", "OutputSpec", "PackageResult", "SheetSpec",
+__all__ = ["CheckProblem", "CheckReport", "DeliverableSpec", "OutputSpec", "PackageResult", "ScaffoldResult", "SheetSpec",
            "TemplateFile", "WriterContent", "WrittenFile"]

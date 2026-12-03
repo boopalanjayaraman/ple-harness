@@ -24,6 +24,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+import openpyxl
+
 from v6 import harness
 from v6.memory.memory import Memory
 from v6.runlog import reader
@@ -112,7 +114,7 @@ class LoopTest(unittest.TestCase):
     self.assertTrue(os.path.exists(task.report))
     statuses = {i.item_id: i.status for i in task.memory().plan_items()}
     self.assertEqual((statuses["plan-1"], statuses["plan-2"], statuses["plan-3"]), ("done", "done", "done"))
-    self.assertEqual(task.copied(), ["memory.db", "state.json", "summary.md"])
+    self.assertEqual(task.copied(), ["memory.db", "state.json", "summary.md", "work"])
 
   def test_a_plan_that_fails_the_check_is_sent_back_once(self):
     task = Task()
@@ -176,13 +178,22 @@ class LoopTest(unittest.TestCase):
     self.assertEqual(len(refused), 1)
     self.assertEqual(message, "Report written.")
 
-  def test_the_call_limit_ends_with_a_last_chance_and_the_same_end(self):
+  def test_the_call_limit_ends_the_run_the_same_way_with_the_scaffold_handed_in(self):
     task = Task(max_calls=3)
     message, contents = task.run(task.good_plan() + [call("work", ("search", {"words": "brief"}))] * 5)
     self.assertEqual(contents.end.outcome, "call limit")
-    self.assertEqual(contents.end.calls, 4)   # three calls, then the last chance
+    self.assertEqual(contents.end.calls, 3)   # no last chance: the scaffold built the report once the plan passed
+    with open(task.report) as f:
+      self.assertIn("## Summary", f.read())
     self.assertIn("call limit", message)
-    self.assertEqual(task.copied(), ["memory.db", "state.json", "summary.md"])
+
+  def test_with_no_deliverable_the_call_limit_gives_a_last_chance(self):
+    task = Task(max_calls=3)
+    message, contents = task.run([answer("plan")] + [call("work", ("search", {"words": "brief"}))] * 5)
+    self.assertEqual(contents.end.outcome, "call limit")
+    self.assertEqual(contents.end.calls, 4)   # plan, send-back, one work call, then the last chance
+    self.assertIn("call limit", message)
+    self.assertEqual(task.copied(), ["memory.db", "state.json", "summary.md", "work"])
 
   def test_an_error_still_ends_the_run_and_returns_a_message(self):
     class Broken(LocalSession):
@@ -192,6 +203,7 @@ class LoopTest(unittest.TestCase):
     message, contents = task.run([], Broken("x", task.root, 6 * 3600))
     self.assertTrue(contents.end.outcome.startswith("error: ConnectionError"))
     self.assertIn("error", message)
+    # The container is gone, so its working folder cannot be copied; memory's copy still is (each end step alone).
     self.assertEqual(task.copied(), ["memory.db", "state.json", "summary.md"])
 
   def test_no_requirement_after_eight_work_calls_raises_the_requirements_item(self):
@@ -215,6 +227,73 @@ class LoopTest(unittest.TestCase):
     _, contents = task.run([answer("plan")])
     task_message = reader.rebuild_request(contents, contents.calls[0].call_id)[1]["content"]
     self.assertIn("# Python packages in the task's container\nPython 3.", task_message)
+
+  def test_the_plan_call_is_given_what_it_needs(self):
+    task = Task()
+    with open(os.path.join(task.root, "spec.md"), "w") as f:
+      f.write("# Spec\n## Cover\nAt least 30 in.\n## Depth\nAt most 8 ft.\n")
+    os.makedirs(os.path.join(task.root, "templates"))
+    book = openpyxl.Workbook()
+    book.active.title = "Items"
+    book.active.append(["item_id", "cost"])
+    book.save(os.path.join(task.root, "templates", "study_TEMPLATE.xlsx"))
+    _, contents = task.run([answer("plan")])
+    request = reader.rebuild_request(contents, contents.calls[0].call_id)
+    system, task_message, brief = (str(m["content"]) for m in request[:3])
+    self.assertIn("You are in the plan step", system)
+    self.assertIn("Record fields", system)
+    self.assertTrue(task_message.startswith("# The task's instruction, word for word\nWrite output/report.md"))
+    self.assertIn("headings: Cover · Depth", task_message)
+    self.assertIn("item_id, cost", brief)
+    self.assertIn("is the task's instruction", brief)
+
+  def test_each_step_kind_has_its_own_instructions_and_a_work_brief_says_where_it_stands(self):
+    task = Task()
+    _, contents = task.run(task.good_plan() + task.work_to_finish() + [answer("review")])
+    systems = {c.role: str(reader.rebuild_request(contents, c.call_id)[0]["content"]) for c in contents.calls}
+    self.assertIn("You are in the plan step", systems["plan"])
+    self.assertIn("You are working on one plan item", systems["work"])
+    self.assertIn("You are reviewing the output", systems["review"])
+    work = [c for c in contents.calls if c.role == "work"]
+    second = str(reader.rebuild_request(contents, work[1].call_id)[2]["content"])
+    self.assertIn("# Work: plan-3 (work), item 2 of 3", second)
+    self.assertIn("[x] plan-1 (done)", second)
+    self.assertIn("[>] plan-3 (in progress)", second)
+    self.assertEqual((work[1].step_kind, work[1].plan_item, work[1].round), ("work", "plan-3", 0))
+
+  def test_the_plan_is_written_to_the_run_log(self):
+    task = Task()
+    _, contents = task.run(task.good_plan() + task.work_to_finish() + [answer("review")])
+    self.assertEqual([p.event for p in contents.plans], ["plan step", "round 0", "run end"])
+    first = contents.plans[0]
+    self.assertTrue(first.check_passed)
+    self.assertEqual(first.approach, "record the rule, then write the report")
+    self.assertEqual([i["item_id"] for i in first.items], ["plan-1", "plan-3", "plan-4"])
+    self.assertEqual(contents.plans[-1].counts, {"work done": 3, "plan done": 1})
+
+  def test_in_a_submission_the_plan_record_holds_counts_only_and_nothing_is_copied(self):
+    task = Task()
+    os.remove(task.switch)
+    _, contents = task.run(task.good_plan() + task.work_to_finish() + [answer("review")])
+    self.assertTrue(contents.plans)
+    self.assertTrue(all(p.items == [] and p.approach == "" and p.problems == [] for p in contents.plans))
+    self.assertEqual(contents.plans[-1].counts, {"work done": 3, "plan done": 1})
+    self.assertEqual(task.copied(), [])
+
+  def test_the_scripts_folder_is_copied_next_to_the_log(self):
+    task = Task()
+    task.run(task.good_plan() + task.work_to_finish() + [answer("review")])
+    logs = os.path.join(task.base, "logs")
+    work = os.path.join(logs, next(n for n in os.listdir(logs) if n.endswith(".work")))
+    self.assertTrue(os.path.isfile(os.path.join(work, "agent_mem.py")))            # the scripts' helper
+    self.assertTrue(os.path.isfile(os.path.join(work, "versions", "round-0", "report.md")))   # a kept version
+
+  def test_a_last_review_with_work_left_does_not_end_as_finished(self):
+    task = Task()
+    task.env["V6_RESERVE_SHARE"] = "0.97"     # the first pass of work stops at once: every item stays pending
+    _, contents = task.run(task.good_plan() + [answer("review", "no problems")])
+    self.assertEqual(contents.end.outcome, "work budget used")
+    self.assertEqual([c.role for c in contents.calls], ["plan", "plan", "review"])
 
   def test_the_first_plan_item_is_settling_precedence(self):
     task = Task()

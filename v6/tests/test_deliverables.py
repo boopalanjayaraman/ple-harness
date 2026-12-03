@@ -24,8 +24,9 @@ import openpyxl
 
 from v6.deliverables.check import check
 from v6.deliverables.package import package
+from v6.deliverables.scaffold import scaffold
 from v6.deliverables.spec import load_spec
-from v6.memory.entities import DeliverableEntry, PrecedenceNone
+from v6.memory.entities import DeliverableEntry, PrecedenceNone, WorkItem
 from v6.memory.memory import Memory
 from v6.tests.local_session import LocalSession
 
@@ -168,6 +169,61 @@ class DeliverablesTest(unittest.TestCase):
                                (f"{kind}-1", kind))
     task.memory.conn.commit()
     self.assertFalse({"register not recorded", "findings not recorded"} & kinds(task.run()[2]))
+
+  def test_the_scaffold_builds_a_complete_skeleton_and_never_overwrites(self):
+    task = Package()
+    for name in ("study.xlsx", "report.md"):
+      os.remove(os.path.join(task.output, name))
+    for item in ("W01", "W02"):
+      task.memory.add_record(WorkItem(item_id=item))
+    task.memory.set_deliverable(DeliverableEntry(name=f"{task.output}/study.xlsx", format="xlsx", expected={
+        "template": f"{task.root}/templates/study_TEMPLATE.xlsx", "rows": {"Summary": [["jooh_pct"], ["profit_pct"]]}}))
+
+    async def build():
+      spec = await load_spec(task.memory, task.session, task.workspace)
+      return await scaffold(spec, task.session, task.memory), await check(spec, task.session, task.memory)
+    result, report = asyncio.run(build())
+    # Every sheet, header, required row, section heading and zip member is there.
+    self.assertFalse({"missing sheet", "missing column", "member missing", "missing row", "missing file"}
+                     & kinds(report))
+    book = openpyxl.load_workbook(os.path.join(task.output, "study.xlsx"))
+    self.assertEqual(book.sheetnames, ["Items", "Summary"])
+    self.assertEqual([r[0] for r in book["Items"].iter_rows(min_row=2, values_only=True)], ["W01", "W02"])
+    with zipfile.ZipFile(os.path.join(task.output, "submission.zip")) as z:
+      self.assertEqual(sorted(z.namelist()), ["report.md", "study.xlsx"])
+    self.assertEqual(len(result.written), 3)
+    # Sections have headings only, so the check still says they have no content.
+    self.assertIn("missing section", kinds(report))
+
+    # Run again: a value the model wrote stays; nothing is added twice.
+    book["Items"]["C2"] = 12.5
+    book.save(os.path.join(task.output, "study.xlsx"))
+    again, _ = asyncio.run(build())
+    self.assertEqual([w.split(":")[0] for w in again.written], [f"{task.output}/submission.zip"])
+    book = openpyxl.load_workbook(os.path.join(task.output, "study.xlsx"))
+    self.assertEqual((book["Items"]["C2"].value, book["Items"].max_row), (12.5, 3))
+
+  def test_a_required_row_that_is_missing_is_reported(self):
+    task = Package()
+    task.memory.set_deliverable(DeliverableEntry(name=f"{task.output}/study.xlsx", format="xlsx", expected={
+        "template": f"{task.root}/templates/study_TEMPLATE.xlsx", "live_formulas": {"Items": ["total"]},
+        "rows": {"Items": [["C02"], ["C09"]]}}))
+    report = task.run()[2]
+    self.assertTrue(any(p.kind == "missing row" and "C09" in p.detail and "C02" not in p.detail
+                        for p in report.problems))
+
+  def test_a_zip_whose_members_are_not_beside_it_is_kept_as_it_is(self):
+    task = Package()
+    zip_path = os.path.join(task.output, "submission.zip")
+    with zipfile.ZipFile(zip_path, "w") as z:
+      z.writestr("study.xlsx", "the model's own workbook")
+      z.writestr("report.md", "# the model's own report")
+    os.remove(os.path.join(task.output, "report.md"))
+    spec = asyncio.run(load_spec(task.memory, task.session, task.workspace))
+    packed = asyncio.run(package(spec, task.session))
+    self.assertEqual((packed[0].kept, packed[0].missing), (True, ["report.md"]))
+    with zipfile.ZipFile(zip_path) as z:
+      self.assertEqual(z.read("report.md"), b"# the model's own report")
 
   def test_check_fails_while_precedence_is_not_settled(self):
     task = Package()

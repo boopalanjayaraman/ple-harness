@@ -27,7 +27,7 @@ import json
 import sqlite3
 from typing import Any
 
-from .plan import next_ready
+from .plan import next_plan_item
 
 CHARS_PER_TOKEN = 4
 STATE_MAX_TOKENS = 1000
@@ -40,7 +40,7 @@ def state_json(conn: sqlite3.Connection, budget: dict[str, Any]) -> str:
                   for r in conn.execute("SELECT * FROM deliverables ORDER BY name")]
   plan_counts = {r[0]: r[1] for r in conn.execute("SELECT status, COUNT(*) FROM plan_items GROUP BY status")}
   in_progress = [r[0] for r in conn.execute("SELECT text FROM plan_items WHERE status = 'in progress' ORDER BY seq")]
-  ready = next_ready(conn)
+  ready = next_plan_item(conn)   # plan items only: open errors are their own list (the v6 design)
   errors = [f"{r['tool']}: {r['message'][:120]}" for r in conn.execute(
       "SELECT tool, message FROM errors WHERE status = 'open' ORDER BY id")]
   records: dict[str, dict[str, int]] = {}

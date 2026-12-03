@@ -26,7 +26,7 @@ class LoopSettings:
   context_limit: int = 100_000      # V6_CONTEXT_LIMIT: tokens per call; the context builder cuts below it
   intake_sec: float = 1200          # V6_INTAKE_SEC: intake's time share
   reserve_sec: float = 600          # V6_RESERVE_SEC: stop the loop with this much time left, for hand-in
-  overview_tokens: int = 3000       # the file overview's size in the fixed opening
+  overview_tokens: int = 8000       # the file overview's size in the fixed opening, headings included
   memory_dir: str = "/tmp/agent_mem"   # V6_MEMORY_DIR: working memory, in the harness's own container
   task_mem_dir: str = "/tmp/agent_work"  # V6_TASK_MEM_DIR: the scripts' folder (helper, outbox, export) in the task's
   log_dir: str = "/logs/agent/v6"   # V6_LOG_DIR, else this: the run log (numbers only unless the dev switch is on)

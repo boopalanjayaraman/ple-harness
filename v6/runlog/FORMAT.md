@@ -1,4 +1,4 @@
-# Run log format, version 2 (PRD-9 Run log contract)
+# Run log format, version 3 (PRD-9 Run log contract)
 
 The one log format every harness writes and the run log viewer reads. It lives inside the harness (v6/runlog/),
 because the competition image keeps only the entry folder: the harness imports the writer (`writer.py`); the viewer,
@@ -20,6 +20,7 @@ a dev tool, imports the reader (`reader.py`) from here.
 | `context_build` | every request built | `ContextBuild` |
 | `model_call` | every call to the model | `ModelCall` |
 | `tool_call` | every tool call | `ToolCall` |
+| `plan` | after the plan step, after a send-back, at the end of each round's work, at the run's end | `PlanRecord` |
 | `run_end` | last line written by the harness | `RunEnd` |
 | `graded` | appended by the local scoring tool after grading | `Graded` |
 
@@ -40,5 +41,12 @@ The fields of each are in `runlog/entities/`, one class per file, with a comment
 - **Content only in dev runs.** Requests, replies, messages, tool inputs and tool results are written only when the
   content switch is on. In a submission only the numbers are written, and the switch cannot be turned on (it is a
   file that git ignores, so a committed entry never has it).
+- **The plan** is written as `plan` records: the check's result and counts always; the approach, the problems and the
+  items (every field) only in dev runs, since plan text is model content.
+- **Stretches.** Each `model_call` names its stretch: `step_kind` (plan, work, review, fix), `plan_item` and `round`;
+  these are ids and numbers, so they are written in submissions too.
+- **Copies next to the log, dev runs only:** `<run_id>.memory.db`, `.state.json`, `.summary.md`, and the scripts'
+  folder from the task's container as `<run_id>.work/` (files over 20 MB, or past 200 MB in all, are listed in
+  `<run_id>.work/LEFT_OUT.txt` instead).
 - **Versions.** Version 1 is the earlier v6 trace (`*.trace.jsonl`, written by v6/call_trace.py); the reader still
-  opens it. A new version only adds fields or records.
+  opens it. Version 3 adds the `plan` record and the stretch fields. A new version only adds fields or records.

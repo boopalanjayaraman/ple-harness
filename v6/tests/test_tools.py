@@ -64,8 +64,8 @@ class ToolLayerTest(unittest.TestCase):
     task.call("run", command="echo hi")
     self.assertEqual(json.dumps(openai_tools(task.layer.list_tools())), first)
     names = [t["function"]["name"] for t in json.loads(first)]
-    self.assertEqual(names, ["run", "read", "search", "get", "list", "query", "look", "write", "record", "plan",
-                             "check", "finish"])
+    self.assertEqual(names, ["run", "read", "search", "get", "list", "query", "look", "write", "scaffold", "record",
+                             "plan", "check", "finish"])
 
   def test_a_result_over_the_cap_is_saved_in_full_with_a_preview(self):
     task = Task()
@@ -178,6 +178,32 @@ class ToolLayerTest(unittest.TestCase):
     good = task.call("record", kind="deliverable", fields={"name": "/out/x.xlsx", "format": "xlsx", "expected": {
         "sheets": [{"name": "Items", "header": ["item_id"]}], "live_formulas": {"Items": ["total"]}}})
     self.assertEqual(good.status, "ok")
+
+  def test_record_fixes_from_the_dec_2_run(self):
+    task = Task()
+    book = task.memory.add_document(Document(path="rates.xlsx", kind="xlsx", size=1, title="Rates"))
+    task.memory.add_page(Page(document_id=book, location="sheet Rates", heading="Rates", text="Electrician 52.10 USD"))
+    # Quotes sent as objects, and a workbook cited by page number (its first sheet).
+    finding = task.call("record", kind="finding", fields={
+        "conflict": "two rates", "sources": [{"document": "spec.pdf", "page": 3}, {"document": "rates.xlsx", "page": 1}],
+        "quotes": [{"quote": "limit 30 kV"}, {"quote": "52.10"}]})
+    self.assertEqual(finding.preview, "recorded find-1")
+    # An id on a new record, and wrong field names: told what to do.
+    with_id = task.call("record", kind="work_item", id="C01", fields={"item_id": "C01"})
+    self.assertIn("give an id only to update a record that exists", with_id.preview)
+    wrong = task.call("record", kind="requirement", fields={"requirement": "x"})
+    self.assertIn("a requirement takes: rule, source, quote, work_item", wrong.preview)
+
+  def test_errors_are_not_plan_items(self):
+    task = Task()
+    task.call("run", command="python3 missing.py")
+    refused = task.call("plan", action="update", id="error-1", fields={"status": "done"})
+    self.assertIn("errors are not plan items", refused.preview)
+    task.call("plan", action="add", fields={"text": "read the spec"})
+    with open(task.memory.write_views({}).state_path) as f:
+      state = json.load(f)
+    self.assertTrue(state["plan"]["next_ready"].startswith("plan-1"))
+    self.assertEqual(len(state["open_errors"]), 1)
 
   def test_a_page_given_as_a_number_is_accepted(self):
     task = Task()

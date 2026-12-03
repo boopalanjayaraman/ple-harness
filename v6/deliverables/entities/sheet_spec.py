@@ -22,3 +22,4 @@ class SheetSpec:
   name: str
   header: list[str] = field(default_factory=list)         # row 1, in order
   live_formula_columns: list[str] = field(default_factory=list)
+  rows: list[list[str]] = field(default_factory=list)       # required rows: the values of the first columns

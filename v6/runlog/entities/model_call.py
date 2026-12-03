@@ -35,6 +35,9 @@ class ModelCall:
   retries: int
   outcome: str                    # "ok", or why there was no answer
   raw_usage: dict[str, Any] = field(default_factory=dict)   # the gateway's counts as returned
+  step_kind: str = ""             # the stretch: plan, work, review or fix (format 3)
+  plan_item: str = ""             # the plan item the stretch works on, if any (format 3)
+  round: int = 0                  # the fix round (0 for the first pass) (format 3)
   # Dev runs only (empty otherwise):
   message_ids: list[str] = field(default_factory=list)      # the messages sent, in order
   tools_id: str = ""                                        # the tool list offered

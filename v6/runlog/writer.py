@@ -33,9 +33,9 @@ import os
 import uuid
 from typing import Any
 
-from .entities import ContextBuild, Graded, ModelCall, RunEnd, RunStart, ToolCall
+from .entities import ContextBuild, Graded, ModelCall, PlanRecord, RunEnd, RunStart, ToolCall
 
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
 # Fields written under their OpenTelemetry names (GenAI semantic conventions); the others keep their own names.
 OTEL_NAMES = {"model": "gen_ai.request.model", "input_tokens": "gen_ai.usage.input_tokens",
               "output_tokens": "gen_ai.usage.output_tokens"}
@@ -121,6 +121,12 @@ class RunLog:
     elif not self._content_allowed:
       call.inputs, call.returned_message_id = {}, ""
     await self._write("tool_call", call)
+
+  async def plan(self, plan: PlanRecord) -> None:
+    """Writes one plan record; in a submission its counts only (plan text is model content)."""
+    if not self._content_allowed:
+      plan.problems, plan.approach, plan.items = [], "", []
+    await self._write("plan", plan)
 
   async def end(self, end: RunEnd) -> None:
     """Writes the run_end record, with the totals of the model calls this writer wrote."""

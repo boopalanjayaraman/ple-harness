@@ -39,17 +39,19 @@ from typing import Any
 from ..memory import bridges
 from ..memory.entities import ActionEntry, ErrorEntry
 from ..memory.memory import Memory
-from . import app, check, finish, get, list_records, look, plan, query, read, record, run, search, write
+from . import app, check, finish, get, list_records, look, plan, query, read, record, run, scaffold, search, write
 from .entities import ToolContext, ToolOutput, ToolResult, ToolSpec
 
 CAP_TOKENS = 1500
 CHARS_PER_TOKEN = 4
 PREVIEW_LINES = 20
-HARNESS_TOOLS = (run, read, search, get, list_records, query, look, write, record, plan, check, finish)
+HARNESS_TOOLS = (run, read, search, get, list_records, query, look, write, scaffold, record, plan, check, finish)
 REFUSED = "not allowed in this stretch"   # a refusal is answered, but opens no error: nothing failed
 NOT_IN = {"plan": {"run": "the plan step does not run commands: make it a step of a plan item",
-                   "write": "the plan step does not write files: make it a step of a plan item"},
-          "review": {"write": "the review does not change outputs: add a fix item with plan instead"}}
+                   "write": "the plan step does not write files: make it a step of a plan item",
+                   "scaffold": "the scaffold runs by itself once the plan passes its check"},
+          "review": {"write": "the review does not change outputs: add a fix item with plan instead",
+                     "scaffold": "the review does not change outputs: add a fix item with plan instead"}}
 
 
 class ToolLayer:

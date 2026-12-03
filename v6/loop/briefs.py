@@ -39,31 +39,30 @@ RECORDS_TOKENS = 2500
 LIST_TOKENS = 2500
 
 PLAN = """# Plan step
-Think before acting: work out how this task will be solved, and record it. Read only what you need to plan: the
-task instruction, the templates (sheet names and headers), the file overview and headings, and short targeted
-searches (for example the clause that sets precedence, or where the rates are). Do not read documents in depth:
-in-depth reading becomes plan items. run and write are not available in this step.
+The first user message is the task's instruction (its instruction.md), word for word: plan the work it asks for.
+The file list under it shows every document with its headings; the templates are below. Plan from these, reading
+only to confirm with short searches. This should take one or two calls.
 
 Record, in this order:
-1. The deliverable spec: record kind=deliverable for every output the task asks for (the exact path, the format,
-   and expected with any of template, members, sheets, sections, columns, live_formulas), and "final message" when
-   the task asks for one.
-2. The work items the task names (circuits, footings, arrays, ...): record kind=work_item for each.
+1. The deliverable spec: record kind=deliverable for every output the task asks for (the exact path, the format, and
+   expected: template, members, sheets, sections, columns, live_formulas, and rows for the rows the task requires,
+   each given by the values of the sheet's first columns), and "final message" when the task asks for one.
+2. The work items the task names: record kind=work_item for each (item_id as the task names it).
 3. The approach: plan action=add with kind=plan and text = the overall method in a few lines.
-4. The items: plan action=add with kind=work for each, with text (the goal), serves (the work items and deliverable
-   parts it serves: "file/sheet", "file#section", a zip member, "final message"), steps (in order, each naming the
-   tool or script to use), inputs (records, files, outputs of earlier items), outputs (records, files, sheets),
-   depends_on (item ids), criteria (how to tell it is done right) and priority. Items that record requirements
-   come before the design items that use them.
+4. The items: plan action=add with kind=work for each, with text (the goal), serves ("file/sheet", "file#section", a
+   zip member, a work item, "final message"), steps, inputs, outputs, depends_on, criteria and priority.
 The precedence item {precedence} is already in the plan; keep it first.
 
-When the plan is complete, answer with one short line and no tool call: code then checks the plan's shape."""
+# Templates
+{templates}
+
+When the plan is complete, answer with one short line and no tool call."""
 
 PLAN_SENT_BACK = """The plan check found these problems; fix them with plan and record, then answer with one short
 line and no tool call:
 {problems}"""
 
-WORK = """# Work: {item_id} ({phase})
+WORK = """# Work: {item_id} ({phase}), item {position} of {total}
 Goal: {text}
 Serves: {serves}
 Steps:
@@ -80,7 +79,10 @@ of what it produced (or to blocked, with the reason). When the whole deliverable
 finish.
 
 # Records this item needs
-{records}{errors}"""
+{records}{errors}
+
+# The plan
+{checklist}"""
 
 REVIEW = """# Review, round {round}
 You are reviewing the work in a fresh context. Hold the output against what was recorded:
@@ -126,8 +128,8 @@ def numbered(values: list[object]) -> str:
   return "\n".join(f"{n}. {v if isinstance(v, str) else json.dumps(v)}" for n, v in enumerate(values, 1)) or "(none)"
 
 
-def plan_brief(precedence_item: str) -> str:
-  return PLAN.format(precedence=precedence_item)
+def plan_brief(precedence_item: str, templates: str) -> str:
+  return PLAN.format(precedence=precedence_item, templates=templates or "(no file named as a template)")
 
 
 def plan_sent_back(report: PlanCheckReport) -> str:
@@ -150,7 +152,14 @@ def work_brief(memory: Memory, item: PlanItem, phase: str) -> str:
   # 2. Open errors, carried over from earlier stretches.
   errors = [f"- {r['tool']}: {r['message'][:200]}" for r in memory.conn.execute(
       "SELECT tool, message FROM errors WHERE status = 'open' ORDER BY id")]
-  return WORK.format(item_id=item.item_id, phase=phase, text=item.text, serves=", ".join(map(str, item.serves)) or "-",
+
+  # 3. Where it stands in the plan, and the plan as a checklist.
+  items = [i for i in memory.plan_items() if i.kind in ("work", "fix")]
+  position = next((n for n, i in enumerate(items, 1) if i.item_id == item.item_id), len(items))
+  marks = {"done": "x", "in progress": ">", "blocked": "!", "pending": " "}
+  checklist = [f"[{marks.get(i.status, ' ')}] {i.item_id} ({i.status}): {i.text[:90]}" for i in items]
+  return WORK.format(item_id=item.item_id, phase=phase, position=position, total=len(items), text=item.text,
+                     checklist=capped(checklist, LIST_TOKENS, "use list or query for the rest"), serves=", ".join(map(str, item.serves)) or "-",
                      steps=numbered(item.steps), inputs=", ".join(map(str, item.inputs)) or "-",
                      outputs=", ".join(map(str, item.outputs)) or "-", criteria=numbered(item.criteria),
                      note=f"Note: {item.note}\n" if item.note else "",

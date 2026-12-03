@@ -164,5 +164,38 @@ class RunLogTest(unittest.TestCase):
         self.assertEqual((written, names), ([], []))
 
 
+
+class WorkCopyTest(unittest.TestCase):
+
+  def test_the_working_folder_is_copied_with_its_layout_and_big_files_listed_as_left_out(self):
+    from unittest import mock  # pylint: disable=import-outside-toplevel
+    from v6.runlog import work_copy  # pylint: disable=import-outside-toplevel
+    base = tempfile.mkdtemp()
+    work = os.path.join(base, "agent_work")
+    os.makedirs(os.path.join(work, "scripts"))
+    with open(os.path.join(work, "scripts", "build.py"), "w") as f:
+      f.write("print('build')")
+    with open(os.path.join(work, "big.bin"), "wb") as f:
+      f.write(b"x" * 5000)
+    for allowed, expected in ((True, {"copied": 1, "left_out": 1}), (False, {})):
+      switch = os.path.join(base, f"switch-{allowed}.json")
+      if allowed:
+        open(switch, "w").close()
+      log = RunLog(LocalSession("x", base), os.path.join(base, f"logs-{allowed}"), switch)
+      with mock.patch.object(work_copy, "MAX_FILE", 1000):
+        counts = asyncio.run(work_copy.copy_work(log, log.session, work))
+      self.assertEqual({k: v for k, v in counts.items() if k != "bytes"}, expected)
+    target = os.path.join(base, "logs-True", f"{log_id(base)}.work")
+    self.assertTrue(os.path.isfile(os.path.join(target, "scripts", "build.py")))
+    with open(os.path.join(target, "LEFT_OUT.txt")) as f:
+      self.assertIn("big.bin (5000 bytes)", f.read())
+    self.assertFalse(os.path.exists(os.path.join(base, "logs-False")))
+
+
+def log_id(base: str) -> str:
+  """The run id of the one copy made in logs-True."""
+  return next(n for n in os.listdir(os.path.join(base, "logs-True")) if n.endswith(".work"))[:-len(".work")]
+
+
 if __name__ == "__main__":
   unittest.main()
