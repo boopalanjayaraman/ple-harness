@@ -21,6 +21,7 @@ The shared copy of v5/devtools/score.py (the version copies stay in place): --ha
   python3 devtools/score.py --harness v5                      # 3 starting tasks, test model (no model cost)
   python3 devtools/score.py --harness v6 --model real --spend-limit 20 --prices input=1.25,cached=0.125,output=10
   python3 devtools/score.py --compare v5/runs/score/<A> v5/runs/score/<B>
+  python3 devtools/score.py --report v6/runs/score/<A>        # the per-item report of a run already on disk
 
 Decisions:
   - Each task runs and is graded by the kit's own eval/run.py, one task at a time, so the scores mean what the
@@ -34,6 +35,8 @@ Decisions:
   - The entry copy is made in a temporary folder outside every git repository: the kit lists an entry's files with
     git, and inside this repository the copy would sit in a git-ignored folder and list as empty.
   - A summary is saved after every task (<version>/runs/score/<time>-<label>/), so a stopped run keeps what finished.
+  - Each task's summary also holds a per-item report (devtools/item_report.py) from the grader's output files and the
+    deliverable; table.md opens with the failed checks counted by cause, then the per-item table.
 """
 
 from __future__ import annotations
@@ -48,6 +51,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from dataclasses import asdict
+
+from item_report import find_trials, item_reports, items_markdown
 
 HERE = pathlib.Path(__file__).resolve().parent.parent   # the entry (what the kit builds): the repo's top folder
 # The test model's prepared answers, per version (relative to the version's folder); --replay overrides.
@@ -130,9 +136,11 @@ def money(value: float | None) -> str:
 
 
 def table(summary: dict, before: dict | None) -> str:
-  """The run's results table, beside the previous run's scores."""
+  """The run's results table, beside the previous run's scores; then the per-item report, its cause count first."""
   previous = {r["task"]: r.get("score") for r in (before or {}).get("tasks", [])}
-  lines = [f"# {summary['label']}: harness {summary['commit']}, model {summary['model']}", "",
+  items = items_section(summary)
+  lines = ([items.splitlines()[0], ""] if items else []) + [
+           f"# {summary.get('label', '')}: harness {summary.get('commit', '-')}, model {summary.get('model', '-')}", "",
            "| task | score | before | change | parts | tokens in / out | cost | time |", "|---|---|---|---|---|---|---|---|"]
   for r in summary["tasks"]:
     score, was = r.get("score"), previous.get(r["task"])
@@ -149,7 +157,30 @@ def table(summary: dict, before: dict | None) -> str:
           f"{money(p['usd'])}" for name, p in r["phases"].items())]
   if summary.get("stopped"):
     lines += ["", f"Stopped: {summary['stopped']}"]
+  if items:
+    lines += ["", "## Per item", "", *items.splitlines()[2:]]
   return "\n".join(lines) + "\n"
+
+
+def items_section(summary: dict) -> str:
+  """The per-item report of every task in the summary ("" when there is none)."""
+  from entities import CheckResult, ItemReport  # pylint: disable=import-outside-toplevel
+  reports = []
+  for row in summary.get("tasks", []):
+    for given in row.get("items") or []:
+      report = ItemReport(**{**given, "checks": [CheckResult(**c) for c in given.get("checks", [])]})
+      reports.append(report)
+  return items_markdown(reports) if reports else ""
+
+
+def add_items(summary: dict, run_dir: pathlib.Path) -> None:
+  """Each graded trial's per-item report, added to its task's row (a row is made for a task the summary lacks)."""
+  for task, trial in find_trials(run_dir):
+    row = next((r for r in summary.setdefault("tasks", []) if r.get("task") == task), None)
+    if row is None:
+      row = {"task": task}
+      summary["tasks"].append(row)
+    row["items"] = [asdict(r) for r in item_reports(task, trial)]
 
 
 def main() -> int:
@@ -163,9 +194,20 @@ def main() -> int:
   ap.add_argument("--prices", default="", help="US dollars per million tokens: input=..,cached=..,output=..")
   ap.add_argument("--label", default="")
   ap.add_argument("--compare", nargs=2, type=pathlib.Path, metavar=("RUN_A", "RUN_B"))
+  ap.add_argument("--report", type=pathlib.Path, metavar="RUN", help="write the per-item report of a run on disk")
   ap.add_argument("--kit", type=pathlib.Path, default=HERE.parent / "ple")
   ap.add_argument("--tasks-dir", type=pathlib.Path, default=HERE.parent / "dataset" / "tasks")
   args = ap.parse_args()
+
+  # The per-item report of a run already on disk: added to its summary.json (made if missing) and table.md.
+  if args.report:
+    path = args.report / "summary.json"
+    summary = json.loads(path.read_text()) if path.exists() else {"label": args.report.name, "tasks": []}
+    add_items(summary, args.report)
+    path.write_text(json.dumps(summary, indent=1))
+    (args.report / "table.md").write_text(table(summary, None))
+    print(table(summary, None), end="")
+    return 0
 
   # Comparing two saved runs needs no run.
   if args.compare:
@@ -232,6 +274,7 @@ def main() -> int:
     # Keep its results.
     row = read_task(run_dir / task, task, prices, version)
     summary["tasks"].append(row)
+    add_items(summary, run_dir / task)
     summary["spent_usd"] += row.get("usd") or 0
     (run_dir / "summary.json").write_text(json.dumps(summary, indent=1))
 
