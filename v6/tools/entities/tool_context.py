@@ -23,7 +23,8 @@ class ToolContext:
   session: Any                    # the platform's session (commands and files in the task's container, app tools)
   memory: Any                     # working memory
   workspace: str                  # the memory folder (harness container)
-  task_root: str                  # the task's folder (task container)
+  task_root: str                  # the session's working folder (task container); file-list paths are relative to it
+  task_folder: str = ""           # the task's own folder (the working folder, or the one subfolder holding its files)
   output_paths: list[str] = field(default_factory=list)   # where writes are allowed (task container)
   agent_mem_root: str = "/tmp/agent_work"   # the scripts' working folder in the task container
   step: int = 0                   # the current model call

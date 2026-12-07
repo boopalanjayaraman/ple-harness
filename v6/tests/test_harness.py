@@ -295,6 +295,27 @@ class LoopTest(unittest.TestCase):
     self.assertEqual(contents.end.outcome, "work budget used")
     self.assertEqual([c.role for c in contents.calls], ["plan", "plan", "review"])
 
+  def test_a_task_one_folder_down_gets_its_output_there(self):
+    # The working folder holds the task's files one level down (as on the VM): outputs go to that folder's output/.
+    task = Task()
+    inner = os.path.join(task.root, "job_folder")
+    os.makedirs(os.path.join(inner, "output"))
+    os.replace(os.path.join(task.root, "brief.md"), os.path.join(inner, "brief.md"))
+    script = task.good_plan()
+    script[0]["tool_calls"][0]["arguments"]["fields"]["name"] = "output/report.md"   # relative, as models write it
+    script += [call("work", ("record", {"kind": "precedence_none", "fields": {"reason": "one brief"}}),
+                    ("plan", {"action": "update", "id": "plan-1", "fields": {"status": "done"}})),
+               call("work", ("plan", {"action": "update", "id": "plan-3", "fields": {"status": "done"}})),
+               call("work", ("write", {"path": "output/report.md", "content": "Done.\n", "append": True}),
+                    ("check", {})),
+               call("work", ("finish", {}))]
+    _, contents = task.run(script + [answer("review")])
+    with open(os.path.join(inner, "output", "report.md")) as f:
+      self.assertIn("## Summary\nDone.", f.read())                     # the scaffold's file, then the write
+    self.assertFalse(os.path.exists(os.path.join(task.root, "output", "report.md")))
+    self.assertEqual(task.memory().deliverables()[0].name, os.path.join(inner, "output", "report.md"))
+    self.assertEqual(contents.end.outcome, "finished")
+
   def test_the_first_plan_item_is_settling_precedence(self):
     task = Task()
     task.run([answer("plan")])

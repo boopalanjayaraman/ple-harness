@@ -73,6 +73,7 @@ from .intake.entities import IntakeSettings
 from .intake.intake import run_intake
 from .intake.overview import make_overview, templates_text
 from .intake.packages import list_packages
+from .intake.task_folder import task_folder
 from .loop.briefs import plan_brief, plan_sent_back, review_brief, work_brief
 from .loop.entities import Stretch, Version
 from .loop.plan_check import check_plan, deliverable_parts
@@ -175,9 +176,10 @@ class Run:
 
     # 3. The scripts' helper in the task container, and the tools (app tools are not built yet).
     await install_helper(session, root=settings.task_mem_dir)
-    self.output = f"{session.workdir.rstrip('/')}/output"
+    folder = task_folder(self.memory, session.workdir)   # the working folder, or the subfolder holding the files
+    self.output = f"{folder}/output"
     self.layer = ToolLayer(session, self.memory, settings.memory_dir, session.workdir, [self.output],
-                           agent_mem_root=settings.task_mem_dir)
+                           agent_mem_root=settings.task_mem_dir, task_folder=folder)
     if getattr(session, "mcp_servers", None):
       await self._note("this task offers app tools; they are not available in this build")
 

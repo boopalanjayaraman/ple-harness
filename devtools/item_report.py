@@ -132,8 +132,11 @@ def cause_of(message: str, in_deliverable: bool | None) -> str:
 
 def deliverable_rows(trial: pathlib.Path) -> dict[str, list[list[str]]] | None:
   """The deliverable workbook's rows by item id (any sheet whose first column is an item id), from the run's copy of
-  the deliverables; None when no workbook is there."""
-  import openpyxl  # pylint: disable=import-outside-toplevel
+  the deliverables; None when no workbook is there or openpyxl is not installed (the VM's own Python)."""
+  try:
+    import openpyxl  # pylint: disable=import-outside-toplevel
+  except ImportError:
+    return None
   # 1. The workbook: in a zip, or on its own.
   data = None
   for path in sorted((trial / "deliverables").glob("**/*")):

@@ -274,7 +274,10 @@ def main() -> int:
     # Keep its results.
     row = read_task(run_dir / task, task, prices, version)
     summary["tasks"].append(row)
-    add_items(summary, run_dir / task)
+    try:   # the per-item report never costs the run its summary
+      add_items(summary, run_dir / task)
+    except Exception as exc:  # pylint: disable=broad-except
+      row["items_error"] = f"{type(exc).__name__}: {exc}"
     summary["spent_usd"] += row.get("usd") or 0
     (run_dir / "summary.json").write_text(json.dumps(summary, indent=1))
 

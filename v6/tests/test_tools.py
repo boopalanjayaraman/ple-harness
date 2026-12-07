@@ -197,6 +197,14 @@ class ToolLayerTest(unittest.TestCase):
     wrong = task.call("record", kind="requirement", fields={"requirement": "x"})
     self.assertIn("a requirement takes: rule, source, quote, work_item", wrong.preview)
 
+  def test_relative_paths_are_made_absolute_under_the_task_folder(self):
+    from v6.tools.entities import ToolContext  # pylint: disable=import-outside-toplevel
+    from v6.tools.paths import task_path  # pylint: disable=import-outside-toplevel
+    ctx = ToolContext(session=None, memory=None, workspace="", task_root="/fs", task_folder="/fs/job")
+    self.assertEqual(task_path(ctx, "output/a.xlsx"), "/fs/job/output/a.xlsx")
+    self.assertEqual(task_path(ctx, "job/templates/t.xlsx"), "/fs/job/templates/t.xlsx")   # as the file list shows it
+    self.assertEqual(task_path(ctx, "/other/b.md"), "/other/b.md")
+
   def test_errors_are_not_plan_items(self):
     task = Task()
     task.call("run", command="python3 missing.py")

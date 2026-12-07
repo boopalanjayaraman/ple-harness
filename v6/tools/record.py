@@ -24,10 +24,10 @@ the next accepted record closes it.
 
 from __future__ import annotations
 
-import posixpath
 from typing import Any
 
 from .entities import ToolContext, ToolOutput, ToolSpec
+from .paths import task_path
 
 from ..deliverables.spec import FINAL_MESSAGE
 from ..deliverables.spec_shape import shape_problems
@@ -44,13 +44,13 @@ SPEC = ToolSpec(name="record", description="Add or update a requirement, fact, f
                 required=["kind", "fields"])
 
 
-def absolute_paths(fields: dict[str, Any], task_root: str) -> dict[str, Any]:
-  """A deliverable's path and template under the task's folder when given relative (a relative path was read from
-  another folder in the Dec 2 run); "final message" and app targets stay as they are."""
+def absolute_paths(fields: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
+  """A deliverable's path and template made absolute (tools/paths.py; a relative path was read from another folder
+  in the Dec 2 run); "final message" and app targets stay as they are."""
   def under_root(path: Any) -> Any:
-    if not isinstance(path, str) or not path or path.startswith("/") or path == FINAL_MESSAGE or ":" in path:
+    if not isinstance(path, str) or not path or path == FINAL_MESSAGE or ":" in path:
       return path
-    return posixpath.join(task_root.rstrip("/"), path)
+    return task_path(ctx, path)
   fields = dict(fields)
   fields["name"] = under_root(fields.get("name", ""))
   if isinstance(fields.get("expected"), dict) and "template" in fields["expected"]:
@@ -62,7 +62,7 @@ async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
   kind, fields = str(args["kind"]), dict(args.get("fields") or {})
   # 1. A deliverable entry: what the task asks to hand in (deliverable preparation reads these).
   if kind == "deliverable":
-    fields = absolute_paths(fields, ctx.task_root)
+    fields = absolute_paths(fields, ctx)
     problems = shape_problems(fields.get("name", ""), fields.get("expected", {}))
     if problems:
       return ToolOutput(text="", ok=False, error="deliverable not recorded: " + "; ".join(problems), error_key="record")

@@ -57,10 +57,10 @@ NOT_IN = {"plan": {"run": "the plan step does not run commands: make it a step o
 class ToolLayer:
 
   def __init__(self, session: Any, memory: Memory, workspace: str, task_root: str, output_paths: list[str],
-               agent_mem_root: str = bridges.ROOT):
+               agent_mem_root: str = bridges.ROOT, task_folder: str = ""):
     """workspace: the memory folder (artifacts/ goes there); task_root: the task's folder in its container;
     output_paths: where writes are allowed in the task's container; agent_mem_root: the scripts' folder there."""
-    self.ctx = ToolContext(session=session, memory=memory, workspace=workspace, task_root=task_root,
+    self.ctx = ToolContext(session=session, memory=memory, workspace=workspace, task_root=task_root, task_folder=task_folder or task_root,
                            output_paths=list(output_paths), agent_mem_root=agent_mem_root)
     self.tools = {module.SPEC.name: module for module in HARNESS_TOOLS}
     self.app_specs: list[ToolSpec] = []
