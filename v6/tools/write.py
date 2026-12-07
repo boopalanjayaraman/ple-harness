@@ -14,8 +14,11 @@
 
 """The `write` tool: write or append a file in the allowed places of the task's container.
 
-Decision: allowed only under the output locations, the folders of the deliverables the model recorded (some tasks
-deliver outside output/), and the scripts' working folder; never in the task's input files.
+Decisions:
+  - Allowed only under the output locations, the folders of the deliverables the model recorded (some tasks deliver
+    outside output/), and the scripts' working folder; never in the task's input files.
+  - A relative path is taken under the task's folder, as deliverable paths are (a command's working folder in the
+    task's container is not the task's folder, so a relative path would land elsewhere).
 """
 
 from __future__ import annotations
@@ -42,6 +45,8 @@ def allowed(ctx: ToolContext, path: str) -> bool:
 
 async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
   path = str(args["path"])
+  if not path.startswith("/"):
+    path = posixpath.join(ctx.task_root.rstrip("/"), path)
   if not allowed(ctx, path):
     places = ", ".join([*ctx.output_paths, ctx.agent_mem_root])
     return ToolOutput(text="", ok=False, error=f"writing is allowed only under: {places}", error_key=f"write {path}")

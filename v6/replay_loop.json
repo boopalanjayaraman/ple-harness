@@ -1,17 +1,24 @@
 [
   {"phase": "plan", "tool_calls": [
     {"name": "search", "arguments": {"words": "deliverable"}},
-    {"name": "record", "arguments": {"kind": "deliverable", "fields": {"name": "final message", "format": "final message"}}},
-    {"name": "plan", "arguments": {"action": "add", "fields": {"kind": "plan", "text": "test model: settle precedence, note the requirements, review"}}},
-    {"name": "plan", "arguments": {"action": "add", "fields": {"text": "test model: note the requirements", "serves": ["final message"],
-      "steps": ["run: list the task folder", "check"], "inputs": ["task files"], "outputs": ["requirements"], "criteria": ["the folder is listed"]}}}]},
+    {"name": "record", "arguments": {"kind": "deliverable", "fields": {"name": "output/test_model_note.md", "format": "md", "expected": {"sections": ["Summary"]}}}},
+    {"name": "record", "arguments": {"kind": "work_item", "fields": {"item_id": "W01", "kind": "test"}}},
+    {"name": "plan", "arguments": {"action": "add", "fields": {"kind": "plan", "text": "test model: settle precedence, note the requirements, write the note"}}},
+    {"name": "plan", "arguments": {"action": "add", "fields": {"text": "test model: note the requirements", "serves": ["W01"],
+      "steps": ["run: list the task folder"], "inputs": ["task files"], "outputs": ["requirements"], "criteria": ["the folder is listed"]}}},
+    {"name": "plan", "arguments": {"action": "add", "fields": {"text": "test model: write the note", "serves": ["W01", "test_model_note.md#Summary"],
+      "steps": ["write the Summary", "check", "finish"], "inputs": ["requirements"], "outputs": ["output/test_model_note.md"], "criteria": ["check passes"]}}}]},
   {"phase": "plan", "text": "test model: plan complete"},
   {"phase": "work", "tool_calls": [
     {"name": "record", "arguments": {"kind": "precedence_none", "fields": {"reason": "test model"}}},
     {"name": "plan", "arguments": {"action": "update", "id": "plan-1", "fields": {"status": "done"}}}]},
   {"phase": "work", "tool_calls": [
     {"name": "run", "arguments": {"command": "ls; python3 --version"}},
-    {"name": "check", "arguments": {}},
     {"name": "plan", "arguments": {"action": "update", "id": "plan-3", "fields": {"status": "done", "note": "folder listed"}}}]},
+  {"phase": "work", "tool_calls": [
+    {"name": "write", "arguments": {"path": "output/test_model_note.md", "content": "Written by the test model.\n", "append": true}},
+    {"name": "check", "arguments": {}}]},
+  {"phase": "work", "tool_calls": [
+    {"name": "finish", "arguments": {"final_message": "test model: done"}}]},
   {"phase": "review", "text": "test model: no problems"}
 ]

@@ -124,6 +124,9 @@ class ToolLayerTest(unittest.TestCase):
     with open(os.path.join(task.root, "spec.txt")) as f:
       self.assertEqual(f.read(), "original input")
     self.assertEqual(task.call("write", path=os.path.join(task.output, "../spec.txt"), content="x").status, "error")
+    # A relative path is taken under the task's folder.
+    self.assertEqual(task.call("write", path="output/b.md", content="# B").status, "ok")
+    self.assertTrue(os.path.isfile(os.path.join(task.output, "b.md")))
 
   def test_record_accepts_a_sourced_quote_and_rejects_a_wrong_one(self):
     task = Task()
