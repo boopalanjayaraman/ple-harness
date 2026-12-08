@@ -34,6 +34,11 @@ Decisions:
       3. the note says missing, no, none or not in: missing value;
       4. the note compares two numbers ("A vs B"): wrong unit when one is about 100 or 1,000 times the other (within
          2%), else wrong value (numerical);
+      5. the note gives a value against a limit ("T 2993/6000"): wrong value (numerical);
+      6. the note says a choice is not allowed or not the best ("not permitted", "admissible False", "is not the
+         lowest"): wrong choice (non-numerical), a category added for these, since none of the others fits;
+      7. the note gives a design value the check rejected (a standalone number, as in "spacing 500 ft" or "conduit
+         size 4.0"; not the digits inside an id like C01 or SS1-F1): wrong value (numerical);
     A check with no note is "unknown"; then, where the run's copied memory.db exists, the item's recorded requirement
     values are looked for in the item's rows of the deliverable, and any not found make it "missing value".
   - A low objective is O below LOW_OBJECTIVE; an item with one and no failed check gets one "unknown".
@@ -51,7 +56,9 @@ import zipfile
 from entities import CheckResult, ItemReport
 
 LOW_OBJECTIVE = 0.5
-CAUSES = ("missing item", "missing value", "wrong value (numerical)", "wrong unit", "format or structure", "unknown")
+CAUSES = ("missing item", "missing value", "wrong value (numerical)", "wrong unit", "wrong choice (non-numerical)",
+          "format or structure", "unknown")
+STANDALONE_NUMBER = r"(?<![\w.\-])\d+(?:\.\d+)?(?![\w\-])"   # 500, 4.21, 0.0; not the 1 of SS1-F1 or the 01 of C01
 NUMBER = r"-?\d+(?:\.\d+)?"
 
 
@@ -126,6 +133,12 @@ def cause_of(message: str, in_deliverable: bool | None) -> str:
     a, b = (abs(float(n)) for n in numbers.groups())
     if a and b and any(abs(max(a, b) / min(a, b) / k - 1) <= 0.02 for k in (100, 1000)):
       return "wrong unit"
+    return "wrong value (numerical)"
+  if re.search(rf"{NUMBER}\s*/\s*{NUMBER}", text):
+    return "wrong value (numerical)"
+  if re.search(r"not permitted|admissible (true|false)|is not the lowest", text, re.I):
+    return "wrong choice (non-numerical)"
+  if re.search(STANDALONE_NUMBER, text):
     return "wrong value (numerical)"
   return "unknown"
 
