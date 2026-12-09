@@ -96,7 +96,9 @@ their criteria and the hard requirements.
 2. Open the output files with run (short Python that prints what you check) or read, and the sources with search and
    read. Do not change any output.
 3. For each problem, add a fix item (plan action=add) with its text, what it serves, steps and criteria.
-4. When you have checked everything, answer with one short line and no tool call (or call finish)."""
+4. Check each register row against its source: where the clause states a governing number, the row must give it
+   with its unit; add a fix item for each row that doesn't.
+5. When you have checked everything, answer with one short line and no tool call (or call finish)."""
 
 TEXTS = {"plan": PLAN, "work": WORK, "review": REVIEW}
 

@@ -213,7 +213,7 @@ class ToolLayerTest(unittest.TestCase):
     self.assertEqual(ok.preview, "recorded req-1")
     self.assertEqual(task.memory.query("SELECT clause FROM requirements", 1).rows, [["4.3"]])
 
-  def test_a_requirement_needs_one_clause_and_the_number_its_clause_states(self):
+  def test_a_requirement_needs_one_clause_never_a_range_or_a_list(self):
     task = Task()
     base = {"rule": "limit", "quote": "limit 30 kV", "source": {"document": "spec.pdf", "page": "p3"}}
     def record(**changes):
@@ -222,10 +222,11 @@ class ToolLayerTest(unittest.TestCase):
     self.assertIn("needs its clause", record(value="30"))
     self.assertIn("never a range or a list", record(value="30", source={"clause": "4.7-4.14"}))
     self.assertIn("never a range or a list", record(value="30", source={"clause": "4.2, 4.3"}))
-    self.assertIn("states a number: give it as value", record(source={"clause": "4.3"}))
+    self.assertEqual(record(source={"clause": "4.2"}), "recorded req-1")   # a value is the model's call, not checked
     self.assertEqual(record(value="30", unit="kV", applies_to=["W01", "W02"], source={"clause": "3-4.3"}),
-                     "recorded req-1")
-    self.assertEqual(task.memory.query("SELECT work_item FROM requirements", 1).rows, [["W01, W02"]])
+                     "recorded req-2")
+    self.assertEqual(task.memory.query("SELECT work_item FROM requirements WHERE id = 'req-2'", 1).rows,
+                     [["W01, W02"]])
 
   def test_errors_are_not_plan_items(self):
     task = Task()

@@ -24,8 +24,8 @@ the location as search and read show it ("p12", "sheet Rates"; a number alone is
 "clause": section, table or row}. The quote must be text found at that source. Give "id" only to update a record
 that already exists (the id record gave back); a new record never has an id.
 - requirement: rule, source (with one clause: a section, table or figure number, never a range), quote, document
-  (the document as a register names it: number or title with its revision); value and unit, required whenever the
-  quoted clause states a number; optional work_item or applies_to (the work items it binds, comma-separated, e.g.
+  (the document as a register names it: number or title with its revision); value and unit (the governing number
+  whenever the clause states one); optional work_item or applies_to (the work items it binds, comma-separated, e.g.
   "W01, W02"; "" = every work item), hard (true/false, default true), condition, status (open, applied, met,
   failed, superseded).
   e.g. {"rule": "Minimum cover over ducts under roads", "value": "36", "unit": "in", "work_item": "W01",

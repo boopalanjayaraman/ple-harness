@@ -13,14 +13,14 @@
 # limitations under the License.
 
 """What a requirement record must hold to make a register row that counts (the v6 register work, Dec 9): one clause,
-not a range, and the governing number with its unit whenever the quoted clause states one.
+not a range or a list.
 
 Decisions:
   - A clause is a section, paragraph, table or figure number. A range of numbered clauses ("4.7-4.14", "4.7 to
     4.14") or a list of them ("2.2, 2.3") is refused with a request to split it: a register row is matched clause by
     clause, so a range loses the clauses inside it. A hyphen inside one clause number ("3-11.2.1") is not a range.
-  - A quote that holds a standalone number (not the digits inside an id such as C01) states a number: the record
-    must give it as value, with its unit when the quote has one.
+  - Whether a number in the quote is the governing value is the model's judgement, not a check here: the work
+    instructions ask for it, and the review checks each register row against its source.
 """
 
 from __future__ import annotations
@@ -32,7 +32,6 @@ from .entities import Requirement
 DOTTED = r"\d+(?:\.\d+)+"
 RANGE = re.compile(rf"({DOTTED})\s*(?:-|–|—|\bto\b|\bthrough\b|\bthru\b)\s*({DOTTED})", re.I)
 LIST = re.compile(rf"\d+(?:\.\d+)*[a-z]?\s*(?:,|;|\band\b|&)\s*(?:section\s+|table\s+|figure\s+)?\d", re.I)
-STANDALONE_NUMBER = re.compile(r"(?<![\w.\-])\d+(?:[.,]\d+)?(?![\w\-])")
 
 
 def requirement_problems(requirement: Requirement) -> str:
@@ -44,8 +43,4 @@ def requirement_problems(requirement: Requirement) -> str:
   if RANGE.search(clause) or LIST.search(clause):
     return (f"clause {clause!r} names several clauses: record one requirement per clause (for example one for "
             "4.7 and one for 4.8), never a range or a list")
-
-  # 2. The number the clause states, as value.
-  if STANDALONE_NUMBER.search(requirement.quote) and not str(requirement.value).strip():
-    return "the quoted clause states a number: give it as value, with its unit"
   return ""

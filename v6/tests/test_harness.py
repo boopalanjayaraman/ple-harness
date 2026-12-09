@@ -254,6 +254,7 @@ class LoopTest(unittest.TestCase):
     self.assertIn("You are in the plan step", systems["plan"])
     self.assertIn("You are working on one plan item", systems["work"])
     self.assertIn("You are reviewing the output", systems["review"])
+    self.assertIn("Check each register row against its source", systems["review"])
     work = [c for c in contents.calls if c.role == "work"]
     second = str(reader.rebuild_request(contents, work[1].call_id)[2]["content"])
     self.assertIn("# Work: plan-3 (work), item 2 of 3", second)
