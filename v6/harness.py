@@ -50,6 +50,8 @@ Decisions:
     the check passes; otherwise "work budget used" (no budget for another round), "work left after review" (nothing
     left to work on but the check still fails) or the limit that stopped it, and the best version is handed in.
   - The plan is written to the run log after the plan step, after a send-back, after each round and at the end.
+  - Cited names are resolved by the model in one call per batch of new names (loop/resolve.py), after any work call
+    that records requirements citing names not resolved yet; the answers are reference records (PRD-11 item 13).
   - The register is written by code from the requirement records (deliverables/register.py): after any call whose
     tools changed the requirements, and again at hand-in before the zips are rebuilt. The model's scripts do not
     write it.
@@ -85,6 +87,7 @@ from .intake.task_folder import task_folder
 from .loop.briefs import plan_brief, plan_sent_back, review_brief, work_brief
 from .loop.entities import Stretch, Version
 from .loop.plan_check import check_plan, deliverable_parts
+from .loop import resolve
 from .loop.versions import best_version, restore_version, save_version
 from .memory.bridges import install_helper
 from .memory.entities import PlanChange
@@ -142,6 +145,7 @@ class Run:
     self.now: dict[str, Any] = {}   # the current stretch, shown in state.json
     self.work_calls = 0          # calls in work and fix stretches so far
     self.requirements_seen = 0   # the last requirement version the register was written from
+    self.names_sent: set[str] = set()   # cited names already sent to the model to resolve (once each)
     self.requirements_raised = False
 
   async def go(self) -> str:
@@ -273,12 +277,20 @@ class Run:
 
   def _carry_over(self, next_round: int) -> int:
     """Every work or fix item pending, blocked or in progress becomes a fix item of the next round, pending, so a
-    blocked item gets a fresh stretch; gives back how many."""
-    left = [i for i in self.memory.plan_items() if i.kind in ("work", "fix")
-            and i.status in ("pending", "blocked", "in progress")]
-    for item in left:
-      self.memory.plan_update(item.item_id, {"kind": "fix", "status": "pending", "round": next_round})
-    return len(left)
+    blocked item gets a fresh stretch, but only once: an item blocked in two rounds stays blocked (PRD-11 item 15;
+    on Dec 10 one stuck item was carried through 58 rounds). Gives back how many were carried."""
+    carried = 0
+    for item in self.memory.plan_items():
+      if item.kind not in ("work", "fix") or item.status not in ("pending", "blocked", "in progress"):
+        continue
+      if item.status == "blocked" and item.carried >= 1:
+        continue
+      changes = {"kind": "fix", "status": "pending", "round": next_round}
+      if item.status == "blocked":
+        changes["carried"] = item.carried + 1
+      self.memory.plan_update(item.item_id, changes)
+      carried += 1
+    return carried
 
   async def _work(self, round_number: int) -> None:
     """One plan item at a time, each in its own stretch, until none is ready, finish is accepted, or the budget for
@@ -487,7 +499,31 @@ class Run:
         finished = True
         self.final_message = result.final_message or self.final_message
     await self._register_if_changed()
+    if self.layer.ctx.mode == "work":
+      await self._resolve_cited_names()
     return finished
+
+  async def _resolve_cited_names(self) -> None:
+    """New cited names mapped to task files by the model in one call, stored as reference records (PRD-11 item 13)."""
+    # 1. The names no reference resolves yet, and not sent before.
+    names = [(n, c) for n, c in resolve.pending_names(self.memory) if resolve.same(n) not in self.names_sent]
+    names = names[:resolve.MAX_NAMES]
+    if not names or self._run_limit_reached():
+      return
+    self.names_sent |= {resolve.same(n) for n, _ in names}
+
+    # 2. One call, with no tools; the answer checked and stored.
+    self.calls += 1
+    reply = await self.models.call(ModelRequest(
+        resolve.INSTRUCTIONS, [{"role": "user", "content": resolve.request_text(names, resolve.file_list(self.memory))}],
+        f"resolve {len(names)} cited names", "resolve", self.settings.level, [], call_id=str(uuid.uuid4()),
+        round=self.now.get("round", 0)))
+    if not reply.ok:
+      self.stopped = True
+      self.outcome = OUTCOMES.get(reply.no_answer, f"error: {reply.no_answer}")
+      return
+    provided, missing = resolve.store_answers(self.memory, names, resolve.read_answer(reply.text))
+    await self._note(f"cited names resolved: {provided} to task files, {missing} not provided")
 
   async def _register_if_changed(self) -> None:
     """The register rewritten from the records when the requirements changed since it was last written."""

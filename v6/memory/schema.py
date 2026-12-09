@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS records (row INTEGER PRIMARY KEY, id TEXT, kind TEXT,
 CREATE INDEX IF NOT EXISTS records_by_id ON records (id, current);
 CREATE TABLE IF NOT EXISTS plan_items (id TEXT PRIMARY KEY, seq INTEGER, text TEXT, status TEXT, priority INTEGER,
   depends_on TEXT, work_item TEXT, note TEXT, kind TEXT, serves TEXT, steps TEXT, inputs TEXT, outputs TEXT,
-  criteria TEXT, round INTEGER, step INTEGER);
+  criteria TEXT, round INTEGER, step INTEGER, carried INTEGER);
 CREATE TABLE IF NOT EXISTS errors (id INTEGER PRIMARY KEY, step INTEGER, tool TEXT, key TEXT, message TEXT,
   status TEXT, resolution TEXT);
 CREATE TABLE IF NOT EXISTS actions (id INTEGER PRIMARY KEY, step INTEGER, call_id TEXT, tool TEXT, inputs_short TEXT,
@@ -55,7 +55,7 @@ CREATE TABLE IF NOT EXISTS deliverables (name TEXT PRIMARY KEY, format TEXT, exp
 """
 
 KIND_VIEWS = {"requirements": "requirement", "facts": "fact", "findings": "finding", "decisions": "decision",
-              "calculations": "calculation", "work_items": "work_item"}
+              "calculations": "calculation", "work_items": "work_item", "cited_names": "reference"}
 
 FTS_TABLES = """
 CREATE VIRTUAL TABLE IF NOT EXISTS pages_fts USING fts5(heading, text);
@@ -73,7 +73,7 @@ SCHEMA_TEXT = """Memory database (read-only SQL through the query tool):
   (1 = highest), basis JSON, intake_flag, pages, extraction, details JSON)
 - pages(id, document_id, location, heading, text, scanned): one row per page, sheet, section or email body
 - doc_tables(id, document_id, location, title, rows JSON, formulas JSON)
-- requirements, facts, findings, decisions, calculations, work_items: current records, each
+- requirements, facts, findings, decisions, calculations, work_items, cited_names (references): current records, each
   (id, version, work_item, status, source_document, source_page, clause, quote, quote_checked, fields JSON);
   records(...) holds every version (current = 1 on the latest)
 - plan_items(id, kind (plan, work, review, fix), text (the goal; the approach for kind plan), status, priority,

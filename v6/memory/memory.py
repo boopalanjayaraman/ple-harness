@@ -40,14 +40,14 @@ from typing import Any
 from . import schema, views
 from .entities import (ActionEntry, AppAction, Calculation, Decision, DeliverableEntry, DocTable, Document,
                        ErrorEntry, Fact, Finding, GeometryItem, ImageEntry, Page, PlanChange, PlanItem, Precedence,
-                       PrecedenceNone, QueryResult, RecordResult, RecordView, Requirement, SearchHit, SearchQuery, Source, ViewFiles,
+                       PrecedenceNone, QueryResult, RecordResult, RecordView, Reference, Requirement, SearchHit, SearchQuery, Source, ViewFiles,
                        WorkItem)
 from .requirement_rules import requirement_problems
 from .source_text import find_source_text
 from .plan import LIST_FIELDS, as_list, item_from_row, next_plan_item, next_ready, plan_order
 from .source_check import check_quote, find_document
 
-AnyRecord = Requirement | Fact | Finding | Decision | Calculation | WorkItem | Precedence | PrecedenceNone
+AnyRecord = Requirement | Fact | Finding | Decision | Calculation | WorkItem | Precedence | PrecedenceNone | Reference
 # Record kinds: class, id prefix, and the fields whose words are searched.
 KINDS = {"requirement": (Requirement, "req", ("rule", "value", "unit", "condition")),
          "fact": (Fact, "fact", ("name", "value", "unit")),
@@ -56,7 +56,9 @@ KINDS = {"requirement": (Requirement, "req", ("rule", "value", "unit", "conditio
          "calculation": (Calculation, "calc", ("name", "result", "unit")),
          "work_item": (WorkItem, "item", ("item_id", "kind", "note")),
          "precedence": (Precedence, "prec", ("document", "status")),
-         "precedence_none": (PrecedenceNone, "pnone", ("reason",))}
+         "precedence_none": (PrecedenceNone, "pnone", ("reason",)),
+         "reference": (Reference, "ref", ("name", "document", "status"))}
+REFERENCE_STATUSES = ("provided", "not provided")
 PRECEDENCE_STATUSES = ("governing", "current", "superseded", "unknown")
 CONFLICT_PRIORITY = 90   # a plan item for conflicting values ranks above ordinary plan items
 KIND_OF = {cls: kind for kind, (cls, _, _) in KINDS.items()}
@@ -202,6 +204,12 @@ class Memory:
       return "; ".join(p for p in problems if p)
     if isinstance(record, Decision) and record.source is not None:
       return check_quote(self.conn, record.source.document, record.source.page, record.quote)
+    if isinstance(record, Reference):
+      if record.status not in REFERENCE_STATUSES:
+        return f"status must be one of {', '.join(REFERENCE_STATUSES)}"
+      if record.status == "provided":
+        return find_document(self.conn, record.document)[1]
+      return ""
     if isinstance(record, Precedence):
       if record.status not in PRECEDENCE_STATUSES:
         return f"status must be one of {', '.join(PRECEDENCE_STATUSES)}"
@@ -466,7 +474,7 @@ class Memory:
           raise KeyError(f"no plan item {item_id}")
         if change.action == "block":
           fields["status"] = "blocked"
-        for column in ("text", "status", "priority", "work_item", "note", "kind", "round", "step"):
+        for column in ("text", "status", "priority", "work_item", "note", "kind", "round", "step", "carried"):
           if column in fields:
             self.conn.execute(f"UPDATE plan_items SET {column} = ? WHERE id = ?", (fields[column], item_id))
         for column in LIST_FIELDS:

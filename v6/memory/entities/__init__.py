@@ -34,6 +34,7 @@ from .plan_item import PlanItem
 from .query_result import QueryResult
 from .record_result import RecordResult
 from .record_view import RecordView
+from .reference import Reference
 from .requirement import Requirement
 from .search_hit import SearchHit
 from .search_query import SearchQuery
@@ -43,5 +44,5 @@ from .work_item import WorkItem
 
 __all__ = ["ActionEntry", "AppAction", "Calculation", "Decision", "DeliverableEntry", "DocTable", "Document",
            "ErrorEntry", "Fact", "Finding", "GeometryItem", "ImageEntry", "Page", "PlanChange", "PlanItem", "Precedence", "PrecedenceNone",
-           "QueryResult", "RecordResult", "RecordView", "Requirement", "SearchHit", "SearchQuery", "Source",
+           "QueryResult", "RecordResult", "RecordView", "Reference", "Requirement", "SearchHit", "SearchQuery", "Source",
            "ViewFiles", "WorkItem"]

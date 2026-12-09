@@ -26,7 +26,7 @@ import openpyxl
 from v6.deliverables.check import check
 from v6.deliverables.register import write_register
 from v6.deliverables.spec import load_spec
-from v6.memory.entities import Decision, DeliverableEntry, Document, Page, Precedence, Requirement, Source
+from v6.memory.entities import Decision, DeliverableEntry, Document, Page, Precedence, Reference, Requirement, Source
 from v6.memory.memory import Memory
 from v6.tests.local_session import LocalSession
 
@@ -137,21 +137,24 @@ class RegisterTest(unittest.TestCase):
 
 class CitationTest(unittest.TestCase):
 
-  def test_check_lists_cited_clauses_with_no_record_and_cited_documents_not_provided(self):
+  def test_check_uses_the_references_to_list_cited_clauses_with_no_record(self):
     task = Task()
     cite = {"rule": "cover", "quote": "Spacing at least 7.5 in", "value": "7.5", "unit": "in",
             "source": Source(document="std/rev3.pdf", page="p1", clause="3.3"),
-            "cites": [{"document": "rev3", "clause": "Section 3.1"}, {"document": "rev3", "clause": "3.9"},
+            "cites": [{"document": "The Standard", "clause": "Section 3.1"}, {"document": "The Standard", "clause": "3.9"},
                       {"document": "Guide Spec 99", "clause": "2.1"}]}
     self.assertTrue(task.memory.add_record(Requirement(**cite), confirmed=True).accepted)
+    # 1. Not resolved yet: listed as such.
     notes = {p.kind: p.detail for p in task.check().problems}
-    self.assertIn("rev3 3.9 (cited by req-4)", notes["cited clause not recorded"])     # 3.1 is recorded; 3.9 isn't
-    self.assertNotIn("Section 3.1", notes["cited clause not recorded"])
-    self.assertIn("Guide Spec 99 (cited by req-4)", notes["cited, not provided"])
-    task.memory.conn.execute("INSERT INTO records (id, kind, version, current, fields) VALUES ('find-1', 'finding', 1, 1, "
-                             "'{\"conflict\": \"Guide Spec 99 is cited but not provided\"}')")
-    task.memory.conn.commit()
-    self.assertNotIn("cited, not provided", {p.kind for p in task.check().problems})
+    self.assertIn("The Standard", notes["cited name not resolved yet"])
+    # 2. Resolved: a clause with no record is listed with its file; a name not provided is left out.
+    task.memory.add_record(Reference(name="the standard", document="std/rev3.pdf", status="provided"))
+    task.memory.add_record(Reference(name="Guide Spec 99", status="not provided", reason="not among the files"))
+    notes = {p.kind: p.detail for p in task.check().problems}
+    self.assertIn("The Standard 3.9 -> record it from std/rev3.pdf (cited by req-4)", notes["cited clause not recorded"])
+    self.assertNotIn("Section 3.1", notes["cited clause not recorded"])            # 3.1 is recorded from that file
+    self.assertNotIn("Guide Spec 99", " ".join(notes.values()))
+    self.assertNotIn("cited name not resolved yet", notes)
 
 
 if __name__ == "__main__":

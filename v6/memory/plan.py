@@ -44,7 +44,7 @@ def item_from_row(row: sqlite3.Row) -> PlanItem:
   lists = {name: json.loads(row[name] or "[]") for name in LIST_FIELDS}
   return PlanItem(item_id=row["id"], text=row["text"], status=row["status"], priority=row["priority"],
                   work_item=row["work_item"] or "", note=row["note"] or "", kind=row["kind"] or "work",
-                  round=row["round"] or 0, step=row["step"] or 0, **lists)
+                  round=row["round"] or 0, step=row["step"] or 0, carried=row["carried"] or 0, **lists)
 
 
 def plan_order(conn: sqlite3.Connection) -> list[PlanItem]:

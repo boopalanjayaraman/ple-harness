@@ -35,3 +35,4 @@ class PlanItem:
   criteria: list[str] = field(default_factory=list)   # its acceptance criteria
   round: int = 0                  # 0 for the first pass; the fix round that added it otherwise
   step: int = 0                   # the last model call that worked on it
+  carried: int = 0                # how many times it was carried into a new round after being blocked

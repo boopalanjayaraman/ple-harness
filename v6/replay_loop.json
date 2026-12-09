@@ -11,6 +11,9 @@
       "steps": ["search", "record", "follow citations"], "inputs": ["task files"],
       "outputs": ["requirements: design criteria, project documents, methods, governance"],
       "criteria": ["the folder is listed", "check shows no cited clause left unrecorded"]}}},
+    {"name": "plan", "arguments": {"action": "add", "fields": {"text": "test model: resolve citations", "serves": ["W01"],
+      "steps": ["record the cited clauses check lists"], "inputs": ["requirements"], "outputs": ["cited clauses"],
+      "depends_on": ["plan-3"], "criteria": ["check shows no cited clause left unrecorded"]}}},
     {"name": "plan", "arguments": {"action": "add", "fields": {"text": "test model: write the note", "serves": ["W01", "test_model_note.md#Summary", "test_model_register.xlsx/Register"],
       "steps": ["write the Summary", "check", "finish"], "inputs": ["requirements"], "outputs": ["output/test_model_note.md"], "criteria": ["check passes"]}}}]},
   {"phase": "plan", "text": "test model: plan complete"},
@@ -21,6 +24,9 @@
     {"name": "run", "arguments": {"command": "ls; python3 --version"}},
     {"name": "record", "arguments": {"kind": "decision", "fields": {"question": "test model: which folder", "choice": "output", "reason": "the instruction names it"}}},
     {"name": "plan", "arguments": {"action": "update", "id": "plan-3", "fields": {"status": "done", "note": "folder listed"}}}]},
+  {"phase": "work", "tool_calls": [
+    {"name": "check", "arguments": {}},
+    {"name": "plan", "arguments": {"action": "update", "id": "plan-4", "fields": {"status": "done", "note": "no cited clause left"}}}]},
   {"phase": "work", "tool_calls": [
     {"name": "write", "arguments": {"path": "output/test_model_note.md", "content": "Written by the test model.\n", "append": true}},
     {"name": "check", "arguments": {}}]},

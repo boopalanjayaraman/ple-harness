@@ -27,8 +27,8 @@ Decisions:
   - Records behind the outputs: when a deliverable part is a register (its name says so), check fails while no
     requirement is recorded; when one is a findings list, while no finding is recorded. The build writes these from
     the records, so an empty memory means an empty or made-up register.
-  - Citations (PRD-11 item 9): clauses a requirement cites with no record of their own, and cited documents not
-    among the task files with no finding naming them, are listed as notes.
+  - Citations (PRD-11 items 13, 14): using the reference records, cited clauses with no record of their own (with
+    the file to record them from), and cited names not resolved yet, are listed as notes.
   - The register, when the spec names one: its file and sheet are there with the spec's columns, and every row has
     a document and one clause (no range). Coverage notes too, which are reported but do not stop finish: calculations
     and decisions that name no requirement they apply, and governing documents no requirement was recorded from.
@@ -237,39 +237,45 @@ def plain(text: object) -> str:
   return re.sub(r"[^a-z0-9]+", "", str(text or "").lower())
 
 
-def cited_notes(memory: Memory) -> list[CheckProblem]:
-  """The citation chain (PRD-11 item 9): every clause a requirement cites that has no record of its own, and every
-  cited document that is not among the task files with no finding naming it."""
-  # 1. The task's documents, and the clauses recorded from each.
-  documents = memory.conn.execute("SELECT path, title FROM documents").fetchall()
-  recorded = {(plain(r[0]), plain(re.sub(r"(?i)\b(section|clause|table|figure|para(graph)?)\b", "", r[1] or "")))
-              for r in memory.conn.execute("SELECT source_document, clause FROM records WHERE kind = 'requirement' "
-                                           "AND current = 1")}
-  findings = " ".join(plain(r[0]) for r in memory.conn.execute(
-      "SELECT fields FROM records WHERE kind = 'finding' AND current = 1"))
+def clause_key(clause: object) -> str:
+  return plain(re.sub(r"(?i)\b(section|clause|table|figure|para(graph)?)\b", "", str(clause or "")))
 
-  # 2. Each cite: its document among the task files, and its clause recorded from it.
-  unrecorded, missing = [], []
+
+def cited_notes(memory: Memory) -> list[CheckProblem]:
+  """The citation chain (PRD-11 items 13 and 14), using the reference records the model resolved: each cited clause
+  whose file is known but which has no record of its own (with the file to record it from), and each cited name not
+  resolved yet. Names resolved as not provided are left out: they are references, not findings (D-40)."""
+  # 1. The references (cited name -> file), and the clauses recorded from each file.
+  references = {plain(f.get("name")): f for f in (json.loads(r[0] or "{}") for r in memory.conn.execute(
+      "SELECT fields FROM records WHERE kind = 'reference' AND current = 1"))}
+  recorded = {(r[0], clause_key(r[1])) for r in memory.conn.execute(
+      "SELECT source_document, clause FROM records WHERE kind = 'requirement' AND current = 1")}
+
+  # 2. Each cite of each current requirement.
+  unrecorded, unresolved = [], []
   for record_id, fields in memory.conn.execute("SELECT id, fields FROM records WHERE kind = 'requirement' "
                                                "AND current = 1 ORDER BY row"):
     for cite in json.loads(fields or "{}").get("cites") or []:
-      name, clause = plain(cite.get("document")), plain(re.sub(r"(?i)\b(section|clause|table|figure|para(graph)?)\b",
-                                                               "", str(cite.get("clause", ""))))
+      name = str(cite.get("document") or "").strip()
+      reference = references.get(plain(name))
       if not name:
         continue
-      paths = [plain(d[0]) for d in documents if name in plain(d[0]) or (d[1] and name in plain(d[1]))]
-      if not paths:
-        if name not in findings:
-          missing.append(f"{cite.get('document')} (cited by {record_id})")
-      elif clause and not any((p, clause) in recorded for p in paths):
-        unrecorded.append(f"{cite.get('document')} {cite.get('clause')} (cited by {record_id})")
+      if reference is None:
+        unresolved.append(name)
+      elif reference.get("status") == "provided" and cite.get("clause") and not any(
+          path == reference.get("document") or path.endswith("/" + str(reference.get("document"))) or
+          str(reference.get("document")).endswith("/" + str(path))
+          for path, clause in recorded if clause == clause_key(cite.get("clause"))):
+        unrecorded.append(f"{name} {cite.get('clause')} -> record it from {reference.get('document')} "
+                          f"(cited by {record_id})")
   notes = []
   if unrecorded:
     notes.append(CheckProblem("memory", "cited clause not recorded", f"{len(unrecorded)} cited clauses have no record "
-                              f"of their own: {'; '.join(unrecorded[:10])}", blocking=False))
-  if missing:
-    notes.append(CheckProblem("memory", "cited, not provided", f"{len(missing)} cited documents are not among the task "
-                              f"files: record a finding for each: {'; '.join(missing[:10])}", blocking=False))
+                              f"of their own: {'; '.join(unrecorded[:15])}", blocking=False))
+  if unresolved:
+    notes.append(CheckProblem("memory", "cited name not resolved yet", f"{len(set(unresolved))} cited names are not "
+                              f"resolved to task files yet (code resolves them after the next call): "
+                              f"{', '.join(sorted(set(unresolved))[:15])}", blocking=False))
   return notes
 
 

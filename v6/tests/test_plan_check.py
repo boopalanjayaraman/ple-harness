@@ -113,15 +113,18 @@ class PlanCheckTest(unittest.TestCase):
                outputs=[f"requirements: {group}"], criteria=["recorded"], priority=50 - n)
     self.assertNotIn("no requirement-recording item", " ".join(check_plan(plan.memory, with_register).problems))
 
-  def test_the_design_criteria_item_must_follow_citations(self):
+  def test_with_a_register_a_resolve_citations_item_comes_after_the_recording_items(self):
     plan = Plan()
     with_register = spec()
     with_register.outputs[0].register = RegisterSpec(file="/t/output/study.xlsx", sheet="Register", columns=["req_id"])
-    plan.add(text="record design criteria", serves=["C01"], steps=["search", "record"], inputs=["task files"],
-             outputs=["requirements: design criteria"], criteria=["recorded"], priority=50)
-    self.assertIn("must follow citations", " ".join(check_plan(plan.memory, with_register).problems))
-    plan.memory.plan(PlanChange("update", "plan-5", {"steps": ["search", "record", "follow citations"]}))
-    self.assertNotIn("must follow citations", " ".join(check_plan(plan.memory, with_register).problems))
+    self.assertIn("add a \"resolve citations\" item", " ".join(check_plan(plan.memory, with_register).problems))
+    resolver = dict(text="resolve citations", serves=["C01"], steps=["record the cited clauses check lists"],
+                    inputs=["requirements"], outputs=["cited requirements"],
+                    criteria=["check shows no cited clause left unrecorded"])
+    plan.add(priority=99, **resolver)                     # before the recording item: not good enough
+    self.assertIn("add a \"resolve citations\" item", " ".join(check_plan(plan.memory, with_register).problems))
+    plan.memory.plan(PlanChange("update", "plan-5", {"depends_on": ["plan-2"]}))
+    self.assertNotIn("resolve citations", " ".join(check_plan(plan.memory, with_register).problems))
 
   def test_the_ordering_problem_says_how_to_fix_it(self):
     plan = Plan()

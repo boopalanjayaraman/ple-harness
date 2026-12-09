@@ -342,6 +342,32 @@ class LoopTest(unittest.TestCase):
     self.assertTrue(any(log.startswith("register: 1 rows written") for log in session.logs))
     self.assertTrue(any(log.startswith("hand-in register: 1 rows") for log in session.logs))
 
+  def test_cited_names_are_resolved_by_one_model_call_after_a_work_call(self):
+    task = Task()
+    script = [answer("plan"),
+              call("work", ("record", {"kind": "requirement", "fields": {
+                  "rule": "write the report", "quote": "Write output/report.md", "document": "Brief",
+                  "source": {"document": "brief.md", "page": "p1", "clause": "1"},
+                  "cites": [{"document": "THE BRIEF", "clause": "2"}, {"document": "Code Z", "clause": "1.1"}]}})),
+              {"phase": "resolve", "text": '[{"name": "THE BRIEF", "file": "brief.md", "reason": "same document"}, '
+                                           '{"name": "Code Z", "file": "not provided", "reason": "no such file"}]'}]
+    session = LocalSession("Write output/report.md with a Summary section.", task.root, 6 * 3600)
+    _, contents = task.run(script, session)
+    self.assertIn("resolve", [c.step_kind for c in contents.calls])
+    references = {r[0]: (r[1], r[2]) for r in task.memory().conn.execute(
+        "SELECT json_extract(fields, '$.name'), json_extract(fields, '$.document'), json_extract(fields, '$.status') "
+        "FROM records WHERE kind = 'reference'")}
+    self.assertEqual(references, {"THE BRIEF": ("brief.md", "provided"), "Code Z": ("", "not provided")})
+    self.assertIn("cited names resolved: 1 to task files, 1 not provided", session.logs)
+
+  def test_an_item_blocked_in_two_rounds_is_not_carried_again(self):
+    task = Task()
+    _, contents = task.run(task.good_plan())            # no work scripted: every item is blocked after its nudges
+    items = {i.item_id: i for i in task.memory().plan_items()}
+    self.assertEqual((items["plan-1"].status, items["plan-1"].carried, items["plan-1"].round), ("blocked", 1, 1))
+    self.assertEqual(max(c.round for c in contents.calls), 1)   # no third round
+    self.assertEqual(contents.end.outcome, "work left after review")
+
   def test_the_first_plan_item_is_settling_precedence(self):
     task = Task()
     task.run([answer("plan")])

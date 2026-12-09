@@ -49,6 +49,8 @@ that already exists (the id record gave back); a new record never has an id.
 - precedence: document, status (governing, current, superseded, unknown), source, quote; rank (1 = highest) for
   governing and current.
 - precedence_none: reason; optional documents_checked (a list of paths).
+- reference: written by code, not by you: a cited name, the document (file) it resolves to, its status (provided or
+  not provided) and the reason; read them with list kind=reference.
 - deliverable: name (the exact output path, or "final message"), format, expected with any of template (a path),
   members, sections, columns (lists of names), sheets ([{"name": ..., "header": [...]}]), live_formulas ({sheet:
   [columns]}), rows ({sheet: [[the values of the sheet's first columns, one list per required row], ...]}),

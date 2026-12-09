@@ -24,7 +24,8 @@ The plan passes when:
      or exists already (a task file, a record id, a kind of record already recorded, the task instruction);
   5. requirements are recorded before design: some item records requirements, and every item serving a work item
      comes after an item that records requirements for that work item or for the whole task;
-  6. when the spec has a register, requirements are recorded by group: some recording item (its outputs name
+  6. when the spec has a register, a "resolve citations" item comes after every recording item (PRD-11 item 14), and
+     requirements are recorded by group: some recording item (its outputs name
      requirements) covers each of design criteria, project documents, methods and governance, and cost basis when the
      deliverable prices anything (a part or column naming cost, usd, price or rate). The register itself is written
      by code from the records, so no item has to build it.
@@ -156,13 +157,17 @@ def missing_recording_groups(spec: DeliverableSpec, work: list[PlanItem]) -> lis
               f"the design items, naming the group in its outputs (for example \"requirements: {group}\")"
               for group, words in groups.items() if not any(any(w in r for w in words) for r in recording)]
 
-  # 3. The design-criteria item follows citations (PRD-11 item 9).
-  criteria_items = [i for i in work if any("requirement" in norm(o) for o in i.outputs)
-                    and any(w in norm(" ".join([i.text, *map(str, i.outputs)])) for w in RECORDING_GROUPS["design criteria"])]
-  if criteria_items and not any("cit" in norm(" ".join([i.text, *map(str, i.steps), *map(str, i.criteria)]))
-                                for i in criteria_items):
-    problems.append("the design-criteria recording item must follow citations: say so in its steps, and make \"check "
-                    "shows no cited clause left unrecorded\" one of its criteria")
+  # 3. A resolve-citations item after every recording item (PRD-11 item 14).
+  def is_recording(item: PlanItem) -> bool:
+    return any("requirement" in norm(o) for o in item.outputs)
+  resolvers = [i for i in work if "citation" in norm(" ".join([i.text, *map(str, i.steps)]))]
+  recorders = [i for i in work if is_recording(i) and i not in resolvers]
+  good = [i for i in resolvers if all(r in earlier_items(i, work) for r in recorders)
+          and any("cited clause" in norm(c) for c in i.criteria)]
+  if not good:
+    problems.append("the deliverable has a register: add a \"resolve citations\" item after every requirement-recording "
+                    "item (give it a lower priority, or put them in its depends_on), which records the cited clauses "
+                    "check lists, with \"check shows no cited clause left unrecorded\" among its criteria")
   return problems
 
 
