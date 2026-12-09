@@ -228,6 +228,23 @@ class ToolLayerTest(unittest.TestCase):
     self.assertEqual(task.memory.query("SELECT work_item FROM requirements WHERE id = 'req-2'", 1).rows,
                      [["W01, W02"]])
 
+  def test_the_three_bugs_of_the_dec_9_run(self):
+    task = Task()
+    # A search limit given as text.
+    self.assertEqual(task.call("search", words="kV", limit="2").status, "ok")
+    # A page list in read.
+    pages = task.call("read", path="spec.pdf", pages="2,4-5").preview
+    self.assertTrue(pages.startswith("pages 2,4,5 of 7"))
+    self.assertIn("Page 4", pages)
+    self.assertNotIn("Page 3", pages)
+    self.assertIn("[not read yet: pages 6,7]", task.call("read", path="spec.pdf", pages="1-7").preview)
+    # applies_to on an update.
+    task.call("record", kind="requirement", fields={"rule": "limit", "quote": "limit 30 kV", "value": "30",
+                                                     "source": {"document": "spec.pdf", "page": "p3", "clause": "4.3"}})
+    updated = task.call("record", kind="requirement", id="req-1", fields={"applies_to": "W02"})
+    self.assertTrue(updated.preview.startswith("recorded req-1"), updated.preview)
+    self.assertEqual(task.memory.query("SELECT work_item FROM requirements", 1).rows, [["W02"]])
+
   def test_errors_are_not_plan_items(self):
     task = Task()
     task.call("run", command="python3 missing.py")

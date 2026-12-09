@@ -152,9 +152,18 @@ def missing_recording_groups(spec: DeliverableSpec, work: list[PlanItem]) -> lis
   # 2. Each covered by a recording item that names it.
   recording = [norm(" ".join([i.text, *map(str, i.outputs), *map(str, i.serves)])) for i in work
                if any("requirement" in norm(o) for o in i.outputs)]
-  return [f"the deliverable has a register, and no requirement-recording item covers {group}: add one before the "
-          f"design items, naming the group in its outputs (for example \"requirements: {group}\")"
-          for group, words in groups.items() if not any(any(w in r for w in words) for r in recording)]
+  problems = [f"the deliverable has a register, and no requirement-recording item covers {group}: add one before "
+              f"the design items, naming the group in its outputs (for example \"requirements: {group}\")"
+              for group, words in groups.items() if not any(any(w in r for w in words) for r in recording)]
+
+  # 3. The design-criteria item follows citations (PRD-11 item 9).
+  criteria_items = [i for i in work if any("requirement" in norm(o) for o in i.outputs)
+                    and any(w in norm(" ".join([i.text, *map(str, i.outputs)])) for w in RECORDING_GROUPS["design criteria"])]
+  if criteria_items and not any("cit" in norm(" ".join([i.text, *map(str, i.steps), *map(str, i.criteria)]))
+                                for i in criteria_items):
+    problems.append("the design-criteria recording item must follow citations: say so in its steps, and make \"check "
+                    "shows no cited clause left unrecorded\" one of its criteria")
+  return problems
 
 
 def earlier_items(item: PlanItem, ordered: list[PlanItem]) -> list[PlanItem]:

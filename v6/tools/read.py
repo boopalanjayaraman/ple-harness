@@ -70,14 +70,26 @@ def span(text: str, total: int) -> tuple[int, int]:
 
 
 def read_pages(ctx: ToolContext, document_id: int, pages: str) -> str:
-  """The pages asked for (at most MAX_PAGES), each under its location, in document order."""
+  """The pages asked for (at most MAX_PAGES), each under its location, in document order. Pages may be one range
+  ("3-5") or a list of pages and ranges ("32,49-53,56-57"; five lists failed on Dec 9): the first MAX_PAGES are read,
+  and the rest are named so the model can ask for them next."""
   rows = ctx.memory.conn.execute("SELECT location, heading, text FROM pages WHERE document_id = ? ORDER BY id",
                                  (document_id,)).fetchall()
-  first, last = span(pages, len(rows))
-  last = min(last, first + (PLAN_MAX_PAGES if ctx.mode == "plan" else MAX_PAGES) - 1)
-  chosen = rows[first - 1:last]
-  parts = [f"--- {r['location']} ({r['heading']})\n{r['text']}" for r in chosen]
-  return f"pages {first}-{last} of {len(rows)}\n" + "\n".join(parts)
+  # 1. The page numbers asked for, in order, without repeats.
+  wanted: list[int] = []
+  for part in str(pages).split(","):
+    if part.strip():
+      first, last = span(part.strip(), len(rows))
+      wanted += [n for n in range(first, last + 1) if n not in wanted]
+  cap = PLAN_MAX_PAGES if ctx.mode == "plan" else MAX_PAGES
+  chosen, rest = wanted[:cap], wanted[cap:]
+
+  # 2. Those pages, and a note of the rest.
+  parts = [f"--- {rows[n - 1]['location']} ({rows[n - 1]['heading']})\n{rows[n - 1]['text']}" for n in chosen]
+  shown = (f"pages {chosen[0]}-{chosen[-1]}" if chosen == list(range(chosen[0], chosen[-1] + 1)) else
+           "pages " + ",".join(map(str, chosen))) if chosen else "no pages"
+  note = f"\n[not read yet: pages {','.join(map(str, rest))}]" if rest else ""
+  return f"{shown} of {len(rows)}\n" + "\n".join(parts) + note
 
 
 def read_cells(ctx: ToolContext, document_id: int, cells: str) -> str:

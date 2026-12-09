@@ -54,7 +54,8 @@ You are in the plan step. Think before acting: work out how the task will be sol
    document prescribes for each calculation; (d) cost basis, where the task prices anything: wage determination,
    rates, markups, escalation, discount rate, study period; (e) governance: the order of precedence and which
    revision governs. The register itself is written by code from the records.
-7. run, write, scaffold and finish are not available in this step. When the plan is complete, answer with one short
+7. The design-criteria item follows citations: it is done only when check shows no cited clause left unrecorded.
+8. run, write, scaffold and finish are not available in this step. When the plan is complete, answer with one short
    line and no tool call: code then checks it, and builds the deliverable's skeleton from your records."""
 
 WORK = COMMON + """
@@ -70,7 +71,10 @@ You are working on one plan item; its brief gives its goal, steps, inputs, outpu
    unit whenever the clause states one. Record requirements only from governing documents: a superseded or
    non-adopted document belongs in a finding, never in the register. When a calculation or design choice applies a
    requirement, name its id. Register only what you applied: padded rows or rows with wrong numbers count against
-   the register.
+   the register. Collect governing clauses recursively: when a clause cites another document's clause as its basis,
+   record that clause from its own document as well, and follow its citations in turn. Name the clauses each
+   requirement cites in cites. When a chain is collected, compare its clauses; where they disagree, record a
+   finding and decide which governs.
 4. Write scripts in files under {scripts} and grow them: extract data into structured files with sources, calculate,
    build the deliverables from the records, check them. Scripts run in the task's container; they can import
    {helper} (sys.path.insert(0, "{root}"); import agent_mem) to record facts and calculations (agent_mem.note_fact,

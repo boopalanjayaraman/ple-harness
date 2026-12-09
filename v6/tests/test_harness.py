@@ -44,7 +44,7 @@ class Task:
   """A synthetic task folder (a brief and an output folder), a stand-in session, and the settings pointing every
   folder into a temporary place. The script is made from the task's own paths."""
 
-  def __init__(self, max_calls: int = 60, fix_rounds: int = 2):
+  def __init__(self, max_calls: int = 60):
     self.base = tempfile.mkdtemp()
     self.root = os.path.join(self.base, "task")
     self.report = os.path.join(self.root, "output", "report.md")
@@ -55,7 +55,7 @@ class Task:
     open(self.switch, "w").close()
     self.script_path = os.path.join(self.base, "script.json")
     self.env = {"MODEL_NAME": "test-model", "V6_MODEL": "replay", "V6_REPLAY_FILE": self.script_path,
-                "V6_MAX_CALLS": str(max_calls), "V6_FIX_ROUNDS": str(fix_rounds),
+                "V6_MAX_CALLS": str(max_calls),
                 "V6_MEMORY_DIR": os.path.join(self.base, "agent_mem"),
                 "V6_TASK_MEM_DIR": os.path.join(self.base, "agent_work"), "V6_LOG_DIR": os.path.join(self.base, "logs")}
 
@@ -155,8 +155,8 @@ class LoopTest(unittest.TestCase):
     self.assertEqual((item.kind, item.priority, item.round, item.status), ("fix", 500, 1, "done"))
     self.assertEqual([c.role for c in contents.calls][-3:], ["review", "fix", "review"])
 
-  def test_the_fix_round_cap_hands_in_the_best_version(self):
-    task = Task(fix_rounds=1)
+  def test_when_the_work_budget_runs_out_the_best_version_is_handed_in(self):
+    task = Task(max_calls=19)   # round 2 would start at call 11, when only 19 - 8 (one review's calls) are left
     fix = {"text": "rewrite", "serves": ["Summary"], "steps": ["write"], "criteria": ["better"]}
     script = (task.good_plan() + task.work_to_finish()
               + [call("review", ("plan", {"action": "add", "fields": fix})), answer("review"),
@@ -164,7 +164,7 @@ class LoopTest(unittest.TestCase):
                       ("plan", {"action": "update", "id": "plan-5", "fields": {"status": "done"}})),
                  call("review", ("plan", {"action": "add", "fields": fix})), answer("review")])
     _, contents = task.run(script)
-    self.assertEqual(contents.end.outcome, "fix round cap")
+    self.assertEqual(contents.end.outcome, "work budget used")
     with open(task.report) as f:
       self.assertIn("## Summary", f.read())            # round 0's version, with no failed checks, is handed in
     self.assertEqual(task.memory().plan_item("plan-4").status, "done")   # finish ended it, not a cap
@@ -289,12 +289,18 @@ class LoopTest(unittest.TestCase):
     self.assertTrue(os.path.isfile(os.path.join(work, "agent_mem.py")))            # the scripts' helper
     self.assertTrue(os.path.isfile(os.path.join(work, "versions", "round-0", "report.md")))   # a kept version
 
-  def test_a_last_review_with_work_left_does_not_end_as_finished(self):
+  def test_a_review_that_adds_nothing_does_not_end_the_run_while_items_are_left(self):
     task = Task()
     task.env["V6_RESERVE_SHARE"] = "0.97"     # the first pass of work stops at once: every item stays pending
-    _, contents = task.run(task.good_plan() + [answer("review", "no problems")])
-    self.assertEqual(contents.end.outcome, "work left after review")
-    self.assertEqual([c.role for c in contents.calls], ["plan", "plan", "review"])
+    carried = [{**entry, "phase": "fix"} for entry in task.work_to_finish()]   # carried items run as fix stretches
+    _, contents = task.run(task.good_plan() + [answer("review", "no problems")] + carried
+                           + [answer("review", "no problems")])
+    roles = [c.role for c in contents.calls]
+    self.assertEqual(roles[:3], ["plan", "plan", "review"])
+    self.assertIn("fix", roles[3:])                                # the pending items were worked in round 1
+    carried = task.memory().plan_item("plan-3")
+    self.assertEqual((carried.kind, carried.round, carried.status), ("fix", 1, "done"))
+    self.assertEqual(contents.end.outcome, "finished")
 
   def test_a_task_one_folder_down_gets_its_output_there(self):
     # The working folder holds the task's files one level down (as on the VM): outputs go to that folder's output/.
@@ -332,7 +338,7 @@ class LoopTest(unittest.TestCase):
     session = LocalSession("Write output/report.md with a Summary section.", task.root, 6 * 3600)
     task.run(script, session)
     rows = list(openpyxl.load_workbook(register)["Register"].iter_rows(values_only=True))
-    self.assertEqual(rows, [tuple(columns), ("req-1", "Brief", "1", "write the report", None, None)])
+    self.assertEqual(rows, [tuple(columns), ("req-1", "Brief", "1", "Write output/report.md", None, None)])
     self.assertTrue(any(log.startswith("register: 1 rows written") for log in session.logs))
     self.assertTrue(any(log.startswith("hand-in register: 1 rows") for log in session.logs))
 

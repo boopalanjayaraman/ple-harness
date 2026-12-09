@@ -14,7 +14,7 @@
 
 """Requirement: one rule, one per document and clause."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .source import Source
 
@@ -23,7 +23,7 @@ from .source import Source
 class Requirement:
   rule: str                       # the rule in words
   source: Source
-  quote: str                      # text that must appear at the source
+  quote: str = ""                 # the model's best quote; with none, code takes the clause's own text (PRD-11)
   work_item: str = ""             # the item it binds ("" = the whole task)
   hard: bool = True
   value: str = ""
@@ -31,3 +31,5 @@ class Requirement:
   condition: str = ""             # when it applies
   status: str = "open"            # open, applied, met, failed, superseded
   document: str = ""              # the document as the register names it: number or title, with its revision
+  cites: list[dict[str, str]] = field(default_factory=list)   # the clauses it cites as its basis: {document, clause}
+  source_text: str = ""           # the original words at the source, stored by code (never the model's wording)

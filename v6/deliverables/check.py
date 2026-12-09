@@ -27,6 +27,8 @@ Decisions:
   - Records behind the outputs: when a deliverable part is a register (its name says so), check fails while no
     requirement is recorded; when one is a findings list, while no finding is recorded. The build writes these from
     the records, so an empty memory means an empty or made-up register.
+  - Citations (PRD-11 item 9): clauses a requirement cites with no record of their own, and cited documents not
+    among the task files with no finding naming them, are listed as notes.
   - The register, when the spec names one: its file and sheet are there with the spec's columns, and every row has
     a document and one clause (no range). Coverage notes too, which are reported but do not stop finish: calculations
     and decisions that name no requirement they apply, and governing documents no requirement was recorded from.
@@ -74,6 +76,7 @@ async def check(spec: DeliverableSpec, session: Any, memory: Memory) -> CheckRep
   if register is not None:
     report.problems += await register_problems(register, session)
     report.problems += coverage_notes(memory)
+  report.problems += cited_notes(memory)
   by_name = {posixpath.basename(o.name): o for o in spec.outputs}
   for output in spec.outputs:
     if output.format in ("app", "final message"):
@@ -227,6 +230,47 @@ async def register_problems(register: RegisterSpec, session: Any) -> list[CheckP
     if clause is not None and (not text or RANGE.search(text) or LIST.search(text)):
       problems.append(CheckProblem(register.file, "register format", f"row {number}: clause {text!r} is not one clause"))
   return problems[:20]
+
+
+def plain(text: object) -> str:
+  """Letters and digits only, lower case: for matching document names and clause numbers loosely."""
+  return re.sub(r"[^a-z0-9]+", "", str(text or "").lower())
+
+
+def cited_notes(memory: Memory) -> list[CheckProblem]:
+  """The citation chain (PRD-11 item 9): every clause a requirement cites that has no record of its own, and every
+  cited document that is not among the task files with no finding naming it."""
+  # 1. The task's documents, and the clauses recorded from each.
+  documents = memory.conn.execute("SELECT path, title FROM documents").fetchall()
+  recorded = {(plain(r[0]), plain(re.sub(r"(?i)\b(section|clause|table|figure|para(graph)?)\b", "", r[1] or "")))
+              for r in memory.conn.execute("SELECT source_document, clause FROM records WHERE kind = 'requirement' "
+                                           "AND current = 1")}
+  findings = " ".join(plain(r[0]) for r in memory.conn.execute(
+      "SELECT fields FROM records WHERE kind = 'finding' AND current = 1"))
+
+  # 2. Each cite: its document among the task files, and its clause recorded from it.
+  unrecorded, missing = [], []
+  for record_id, fields in memory.conn.execute("SELECT id, fields FROM records WHERE kind = 'requirement' "
+                                               "AND current = 1 ORDER BY row"):
+    for cite in json.loads(fields or "{}").get("cites") or []:
+      name, clause = plain(cite.get("document")), plain(re.sub(r"(?i)\b(section|clause|table|figure|para(graph)?)\b",
+                                                               "", str(cite.get("clause", ""))))
+      if not name:
+        continue
+      paths = [plain(d[0]) for d in documents if name in plain(d[0]) or (d[1] and name in plain(d[1]))]
+      if not paths:
+        if name not in findings:
+          missing.append(f"{cite.get('document')} (cited by {record_id})")
+      elif clause and not any((p, clause) in recorded for p in paths):
+        unrecorded.append(f"{cite.get('document')} {cite.get('clause')} (cited by {record_id})")
+  notes = []
+  if unrecorded:
+    notes.append(CheckProblem("memory", "cited clause not recorded", f"{len(unrecorded)} cited clauses have no record "
+                              f"of their own: {'; '.join(unrecorded[:10])}", blocking=False))
+  if missing:
+    notes.append(CheckProblem("memory", "cited, not provided", f"{len(missing)} cited documents are not among the task "
+                              f"files: record a finding for each: {'; '.join(missing[:10])}", blocking=False))
+  return notes
 
 
 def coverage_notes(memory: Memory) -> list[CheckProblem]:

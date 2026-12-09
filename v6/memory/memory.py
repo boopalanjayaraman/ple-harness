@@ -43,6 +43,7 @@ from .entities import (ActionEntry, AppAction, Calculation, Decision, Deliverabl
                        PrecedenceNone, QueryResult, RecordResult, RecordView, Requirement, SearchHit, SearchQuery, Source, ViewFiles,
                        WorkItem)
 from .requirement_rules import requirement_problems
+from .source_text import find_source_text
 from .plan import LIST_FIELDS, as_list, item_from_row, next_plan_item, next_ready, plan_order
 from .source_check import check_quote, find_document
 
@@ -186,8 +187,12 @@ class Memory:
   def _source_problem(self, record: AnyRecord) -> str:
     """"" when the record's quotes are at their sources (or it needs none); else the reason."""
     if isinstance(record, Requirement):
-      return requirement_problems(record) or check_quote(self.conn, record.source.document, record.source.page,
-                                                         record.quote)
+      # One clause, then the original words found on the cited page and stored by code (PRD-11, D-34).
+      problem = requirement_problems(record)
+      if problem:
+        return problem
+      record.source_text, problem = find_source_text(self.conn, record)
+      return problem
     if isinstance(record, Fact):
       return check_quote(self.conn, record.source.document, record.source.page, record.quote)
     if isinstance(record, Finding):
@@ -575,9 +580,13 @@ def fts_terms(words: str) -> str:
 def record_from_fields(kind: str, fields: dict[str, Any]) -> AnyRecord:
   """A record entity from its stored fields (sources rebuilt as Source objects)."""
   fields = dict(fields)
-  # applies_to is the register's name for the work items a requirement binds.
-  if "applies_to" in fields and "work_item" not in fields:
+  # applies_to is the register's name for the work items a requirement binds; it wins over a stored work_item, as on
+  # an update (an update with applies_to was refused on Dec 9).
+  if "applies_to" in fields:
     fields["work_item"] = fields.pop("applies_to")
+  # Cites as {document, clause}; a cite given as one string is kept as its text.
+  if "cites" in fields:
+    fields["cites"] = [c if isinstance(c, dict) else {"text": str(c)} for c in (fields["cites"] or [])]
   if isinstance(fields.get("work_item"), list):
     fields["work_item"] = ", ".join(str(w) for w in fields["work_item"])
   # A clause given beside the source, not inside it (11 requirements were refused for it on Dec 8): moved into it.

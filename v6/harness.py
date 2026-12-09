@@ -30,6 +30,9 @@ Decisions:
     dev-run copy of memory next to the log, and a return to the serve layer, which sends "done". solve never raises.
   - Each stretch has its own conversation and its own context builder; nothing from one stretch's conversation goes
     into another: what later stretches need is in the records (and in messages.jsonl for the record).
+  - Rounds: after each review, every item not done (pending, blocked or in progress) goes into the next round as a
+    fix item, so a blocked item gets a fresh stretch (D-32). The run ends when every item is done and the review adds
+    nothing, or when the work budget or a run-wide limit runs out; there is no cap on rounds.
   - Budgets: the plan step has a few calls and about 8% of the cost limit; the first pass of work stops with 20% of
     the calls and the cost kept back; fix work stops one review's calls before the call limit and with 10% of the
     cost kept back; reviews use what is left. A work item has 15 calls at most, then it is blocked with the reason.
@@ -44,7 +47,8 @@ Decisions:
     sheets and headers and every record kind's fields, so it plans without reading; a plan sent back always gets its
     few calls; once the plan passes, code builds the deliverable's skeleton (scaffold).
   - The outcome says what happened: "finished" only when the last review adds nothing and no item is pending and
-    the check passes; otherwise "fix round cap" or "work left after review", and the best version is handed in.
+    the check passes; otherwise "work budget used" (no budget for another round), "work left after review" (nothing
+    left to work on but the check still fails) or the limit that stopped it, and the best version is handed in.
   - The plan is written to the run log after the plan step, after a send-back, after each round and at the end.
   - The register is written by code from the requirement records (deliverables/register.py): after any call whose
     tools changed the requirements, and again at hand-in before the zips are rebuilt. The model's scripts do not
@@ -168,7 +172,6 @@ class Run:
                                                     "plan_calls": settings.plan_calls,
                                                     "item_calls": settings.item_calls,
                                                     "review_calls": settings.review_calls,
-                                                    "fix_rounds": settings.fix_rounds,
                                                     "reserve_share": settings.reserve_share},
                                           limits=getattr(session, "limits", {}) or {}))
 
@@ -233,7 +236,8 @@ class Run:
 
   # ------------------------------------------------------------------------------------------ work and review
   async def _rounds(self) -> None:
-    """Work, keep the version, review; again for each fix round, up to the cap."""
+    """Work, keep the version, review; again while there is work and budget for it (D-32: the review can't end the
+    run while items are pending, blocked or in progress)."""
     round_number = 0
     while True:
       # 1. The round's work, then its version kept.
@@ -244,24 +248,37 @@ class Run:
       if self.stopped:
         break
 
-      # 2. The review: no fix items means the work is handed in, unless items are still pending or the check still
-      #    fails (then the outcome says so, and the best version is handed in).
+      # 2. The review; then every item not done goes into the next round as a fix item.
       added = await self._review(round_number)
       if self.stopped:
         break
-      if added == 0:
-        if not await self._work_left():
+      carried = self._carry_over(round_number + 1)
+
+      # 3. Nothing added and nothing left: handed in as it is (finished when the check passes).
+      if added == 0 and carried == 0:
+        if await self._failed_checks() == 0:
           self.outcome = "finished"
           return
-        self.outcome = "fix round cap" if round_number >= self.settings.fix_rounds else "work left after review"
-        break
-      round_number += 1
-      if round_number > self.settings.fix_rounds:
-        self.outcome = "fix round cap"
+        self.outcome = "work left after review"
         break
 
-    # 3. A cap or a limit ended the rounds: the best version kept is what gets handed in.
+      # 4. Another round, while the work budget lasts.
+      round_number += 1
+      if not self._work_budget_left(round_number):
+        self.outcome = "work budget used"
+        break
+
+    # 5. A limit or the budget ended the rounds: the best version kept is what gets handed in.
     await self._hand_in_best()
+
+  def _carry_over(self, next_round: int) -> int:
+    """Every work or fix item pending, blocked or in progress becomes a fix item of the next round, pending, so a
+    blocked item gets a fresh stretch; gives back how many."""
+    left = [i for i in self.memory.plan_items() if i.kind in ("work", "fix")
+            and i.status in ("pending", "blocked", "in progress")]
+    for item in left:
+      self.memory.plan_update(item.item_id, {"kind": "fix", "status": "pending", "round": next_round})
+    return len(left)
 
   async def _work(self, round_number: int) -> None:
     """One plan item at a time, each in its own stretch, until none is ready, finish is accepted, or the budget for
@@ -306,9 +323,8 @@ class Run:
                                       "find . -maxdepth 2 -type f -exec ls -l {} +")
     spec_text = "\n".join(f"- {o.name} ({o.format})" for o in spec.outputs) + (
         "\n- final message" if spec.final_message_required else "")
-    rounds_left = self.settings.fix_rounds - round_number
     brief = review_brief(self.memory, deliverable_parts(spec), spec_text, report,
-                         (listing.get("output") or "(no output files)")[:4000], round_number, rounds_left)
+                         (listing.get("output") or "(no output files)")[:4000], round_number)
 
     # 2. Its stretch, then the fix items it added.
     before = self._fix_items(round_number + 1)
@@ -544,7 +560,7 @@ class Run:
 
   async def _last_chance(self) -> None:
     """One final call when a limit (not cost) stopped the work and no deliverable exists; its tool calls are run."""
-    if self.outcome not in ("call limit", "time limit", "fix round cap"):
+    if self.outcome not in ("call limit", "time limit", "work budget used", "work left after review"):
       return
     left = self.session.time_left()
     if (left is not None and left < 120) or await self._deliverables_exist():

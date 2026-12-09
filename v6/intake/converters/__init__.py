@@ -13,16 +13,16 @@
 # limitations under the License.
 
 """The converters, one per file type, found by extension. The thin build has pdf, spreadsheet, text (csv, txt, md,
-sec), word, email and dxf; later: ifc, images (OCR), and the rest of the file-type list."""
+sec), word, email, dxf, xml and json; later: ifc, images (OCR), and the rest of the file-type list."""
 
 from __future__ import annotations
 
 import os
 from types import ModuleType
 
-from . import dxf, email_file, pdf, spreadsheet, text, word
+from . import dxf, email_file, pdf, spreadsheet, structured, text, word
 
-CONVERTERS = (pdf, spreadsheet, text, word, email_file, dxf)
+CONVERTERS = (pdf, spreadsheet, text, word, email_file, dxf, structured)
 
 
 def converter_for(path: str) -> ModuleType | None:

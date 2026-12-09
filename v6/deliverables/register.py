@@ -21,7 +21,8 @@ Decisions:
     marks superseded, is left out: a row citing a superseded document counts against a register.
   - Columns are filled by their names (case, spaces and "_" ignored): an id column takes the record's id; a document
     column the document as the record names it (with its revision), else the document's title and revision from
-    intake, else its file name; a clause column the clause; a requirement column the rule; a value column the value
+    intake, else its file name; a clause column the clause; a requirement column the original words stored by code
+    (source_text; the model's own wording only when there are none, as in older records); a value column the value
     (with its unit when there is no unit column); a unit column the unit; an applies-to column the work items; a
     condition column the condition. A column with any other name is left blank.
   - The sheet's rows below the header are replaced each time, so it always matches the records; the header is kept
@@ -119,7 +120,8 @@ def register_rows(memory: Memory) -> tuple[list[dict[str, str]], int]:
         " ".join(str(x) for x in (document["title"], document["revision"]) if x) if document else "") or \
         posixpath.basename(str(record["source_document"] or ""))
     rows.append({"id": record["id"], "document": name, "clause": record["clause"] or "",
-                 "requirement": fields.get("rule", ""), "value": str(fields.get("value", "") or ""),
+                 "requirement": fields.get("source_text") or fields.get("rule", ""),
+                 "value": str(fields.get("value", "") or ""),
                  "unit": str(fields.get("unit", "") or ""), "applies_to": fields.get("work_item", "") or "",
                  "condition": fields.get("condition", "") or ""})
   return rows, left_out

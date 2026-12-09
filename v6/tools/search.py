@@ -33,7 +33,14 @@ SPEC = ToolSpec(name="search", description="Search document pages and records by
 
 
 async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
-  query = SearchQuery(**{k: v for k, v in args.items() if k in SearchQuery.__dataclass_fields__})
+  fields = {k: v for k, v in args.items() if k in SearchQuery.__dataclass_fields__}
+  # The limit as a whole number: models send it as text ("20") too (it crashed two searches on Dec 9).
+  if "limit" in fields:
+    try:
+      fields["limit"] = max(1, int(float(fields["limit"])))
+    except (TypeError, ValueError):
+      fields.pop("limit")
+  query = SearchQuery(**fields)
   hits = ctx.memory.search(query)
   lines = [f"{h.item_id} [{h.kind}] {h.source} :: {h.title} :: {h.snippet}" for h in hits]
   return ToolOutput(text=f"{len(hits)} results\n" + "\n".join(lines))

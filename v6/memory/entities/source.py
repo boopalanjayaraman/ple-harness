@@ -23,7 +23,9 @@ class Source:
   document: str                   # the document's path, as in the documents table
   page: str                       # the location, as in the pages table ("p12", "sheet Rates")
   clause: str = ""                # section, paragraph, table or figure
+  cell: str = ""                  # in a workbook, a cell ("B7") or a row ("row 7") cited instead of a quote
 
   def __post_init__(self):
     # Models often send a page as a number (1, not "1"); kept as text, as the pages table holds it.
     self.document, self.page, self.clause = str(self.document), str(self.page), str(self.clause or "")
+    self.cell = str(self.cell or "")

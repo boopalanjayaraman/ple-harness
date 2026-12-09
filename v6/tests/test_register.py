@@ -103,7 +103,7 @@ class RegisterTest(unittest.TestCase):
     self.assertEqual((result.rows, result.left_out, result.note), (2, 1, ""))
     rows = task.rows()
     self.assertEqual(rows[0], COLUMNS)
-    self.assertEqual(rows[1], ["req-1", "Standard Rev 3", "3.1", "rule 3.1", "30 in", "W01"])
+    self.assertEqual(rows[1], ["req-1", "Standard Rev 3", "3.1", "Cover not less than 30 in", "30 in", "W01"])
     self.assertEqual(len(rows), 3)                   # the old row replaced, the superseded requirement left out
     task.write()
     self.assertEqual(len(task.rows()), 3)            # written again, nothing doubled
@@ -133,6 +133,25 @@ class RegisterTest(unittest.TestCase):
     task.memory.conn.commit()
     notes = [p for p in task.check().problems if p.kind == "governing document without requirements"]
     self.assertTrue(notes and "std/rev3.pdf" in notes[0].detail)
+
+
+class CitationTest(unittest.TestCase):
+
+  def test_check_lists_cited_clauses_with_no_record_and_cited_documents_not_provided(self):
+    task = Task()
+    cite = {"rule": "cover", "quote": "Spacing at least 7.5 in", "value": "7.5", "unit": "in",
+            "source": Source(document="std/rev3.pdf", page="p1", clause="3.3"),
+            "cites": [{"document": "rev3", "clause": "Section 3.1"}, {"document": "rev3", "clause": "3.9"},
+                      {"document": "Guide Spec 99", "clause": "2.1"}]}
+    self.assertTrue(task.memory.add_record(Requirement(**cite), confirmed=True).accepted)
+    notes = {p.kind: p.detail for p in task.check().problems}
+    self.assertIn("rev3 3.9 (cited by req-4)", notes["cited clause not recorded"])     # 3.1 is recorded; 3.9 isn't
+    self.assertNotIn("Section 3.1", notes["cited clause not recorded"])
+    self.assertIn("Guide Spec 99 (cited by req-4)", notes["cited, not provided"])
+    task.memory.conn.execute("INSERT INTO records (id, kind, version, current, fields) VALUES ('find-1', 'finding', 1, 1, "
+                             "'{\"conflict\": \"Guide Spec 99 is cited but not provided\"}')")
+    task.memory.conn.commit()
+    self.assertNotIn("cited, not provided", {p.kind for p in task.check().problems})
 
 
 if __name__ == "__main__":

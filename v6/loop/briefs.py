@@ -168,7 +168,7 @@ def work_brief(memory: Memory, item: PlanItem, phase: str) -> str:
 
 
 def review_brief(memory: Memory, parts: list[str], spec_text: str, report: CheckReport, listing: str,
-                 round_number: int, rounds_left: int) -> str:
+                 round_number: int) -> str:
   """What the review checks against: the spec, the check report, the plan, the hard requirements, the outputs."""
   # 1. The check report and the plan items with their criteria.
   check = "no problems" if report.ok else "\n".join(f"- {p.output}: {p.kind}: {p.detail}" for p in report.problems)
@@ -176,11 +176,13 @@ def review_brief(memory: Memory, parts: list[str], spec_text: str, report: Check
           f"criteria: {'; '.join(map(str, i.criteria))[:300]}" for i in memory.plan_items() if i.kind in ("work", "fix")]
 
   # 2. The hard requirements, with their status.
-  hard = [f"- {r['id']} [{r['work_item'] or 'task'}, {r['status']}] {(r['wording'] or '')[:160]}"
-          for r in memory.conn.execute("SELECT id, work_item, status, wording FROM records WHERE kind = 'requirement' "
-                                       "AND current = 1 AND json_extract(fields, '$.hard') = 1 ORDER BY row")]
-  left = (f"Fix rounds left after this review: {rounds_left}." if rounds_left
-          else "This is the last review: problems you add are recorded, but no fix round follows.")
+  hard = [f"- {r['id']} [{r['work_item'] or 'task'}, {r['status']}] {r['source_document']} {r['clause']}: "
+          f"{(r['text'] or r['wording'] or '')[:200]}"
+          for r in memory.conn.execute("SELECT id, work_item, status, wording, source_document, clause, "
+                                       "json_extract(fields, '$.source_text') AS text FROM records WHERE kind = "
+                                       "'requirement' AND current = 1 AND json_extract(fields, '$.hard') = 1 ORDER BY row")]
+  left = ("Fix items you add, and every plan item not yet done, are worked on in the next round, while calls "
+          "remain.")
   return REVIEW.format(round=round_number, rounds_left=left, spec=f"{spec_text}\nParts: {', '.join(parts) or '-'}",
                        check=check, plan=capped(plan, LIST_TOKENS, "use list or query for more"),
                        requirements=capped(hard, LIST_TOKENS, "use list or query for more"), listing=listing)
