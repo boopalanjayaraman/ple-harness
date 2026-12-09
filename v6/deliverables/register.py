@@ -121,10 +121,20 @@ def register_rows(memory: Memory) -> tuple[list[dict[str, str]], int]:
         posixpath.basename(str(record["source_document"] or ""))
     rows.append({"id": record["id"], "document": name, "clause": record["clause"] or "",
                  "requirement": fields.get("source_text") or fields.get("rule", ""),
-                 "value": str(fields.get("value", "") or ""),
+                 "value": str(fields.get("value", "") or "") or limits_text(fields.get("limits") or {}),
                  "unit": str(fields.get("unit", "") or ""), "applies_to": fields.get("work_item", "") or "",
                  "condition": fields.get("condition", "") or ""})
   return rows, left_out
+
+
+def limits_text(limits: dict) -> str:
+  """A range as the register shows it when the record gives no value: "10 to 30", "at least 10", "at most 30"."""
+  low, high = limits.get("min"), limits.get("max")
+  if low not in (None, "") and high not in (None, ""):
+    return f"{low} to {high}"
+  if low not in (None, ""):
+    return f"at least {low}"
+  return f"at most {high}" if high not in (None, "") else ""
 
 
 def cells(columns: list[str], row: dict[str, str]) -> list[str]:

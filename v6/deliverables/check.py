@@ -27,6 +27,8 @@ Decisions:
   - Records behind the outputs: when a deliverable part is a register (its name says so), check fails while no
     requirement is recorded; when one is a findings list, while no finding is recorded. The build writes these from
     the records, so an empty memory means an empty or made-up register.
+  - Adoption (PRD-11 item 17, D-42): requirements from a document not marked governing that name no adopting clause
+    in cites are listed as a note.
   - Citations (PRD-11 items 13, 14): using the reference records, cited clauses with no record of their own (with
     the file to record them from), and cited names not resolved yet, are listed as notes.
   - The register, when the spec names one: its file and sheet are there with the spec's columns, and every row has
@@ -77,6 +79,7 @@ async def check(spec: DeliverableSpec, session: Any, memory: Memory) -> CheckRep
     report.problems += await register_problems(register, session)
     report.problems += coverage_notes(memory)
   report.problems += cited_notes(memory)
+  report.problems += adoption_notes(memory)
   by_name = {posixpath.basename(o.name): o for o in spec.outputs}
   for output in spec.outputs:
     if output.format in ("app", "final message"):
@@ -277,6 +280,22 @@ def cited_notes(memory: Memory) -> list[CheckProblem]:
                               f"resolved to task files yet (code resolves them after the next call): "
                               f"{', '.join(sorted(set(unresolved))[:15])}", blocking=False))
   return notes
+
+
+def adoption_notes(memory: Memory) -> list[CheckProblem]:
+  """Requirements from a document not marked governing whose cites name no adopting clause (PRD-11 item 17): a
+  reference document's value is a requirement only when a governing clause or the instruction adopts it. Superseded
+  documents are left to precedence (their requirements are already kept out of the register)."""
+  unadopted = [r[0] for r in memory.conn.execute(
+      "SELECT r.id FROM records r LEFT JOIN documents d ON d.path = r.source_document OR d.path LIKE '%/' || "
+      "r.source_document WHERE r.kind = 'requirement' AND r.current = 1 "
+      "AND COALESCE(d.status, '') NOT IN ('governing', 'superseded') "
+      "AND COALESCE(json_array_length(json_extract(r.fields, '$.cites')), 0) = 0 GROUP BY r.id ORDER BY r.row")]
+  if not unadopted:
+    return []
+  return [CheckProblem("memory", "requirement adopted by nothing", f"{len(unadopted)} requirements come from documents "
+                       f"not marked governing and name no adopting clause in cites (name it, or record the value as a "
+                       f"fact): {', '.join(unadopted[:10])}", blocking=False)]
 
 
 def coverage_notes(memory: Memory) -> list[CheckProblem]:

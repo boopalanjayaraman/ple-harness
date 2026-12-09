@@ -15,6 +15,7 @@
 """Requirement: one rule, one per document and clause."""
 
 from dataclasses import dataclass, field
+from typing import Any
 
 from .source import Source
 
@@ -33,3 +34,5 @@ class Requirement:
   document: str = ""              # the document as the register names it: number or title, with its revision
   cites: list[dict[str, str]] = field(default_factory=list)   # the clauses it cites as its basis: {document, clause}
   source_text: str = ""           # the original words at the source, stored by code (never the model's wording)
+  limits: dict[str, Any] = field(default_factory=dict)   # the range a value must fall in: parameter, min, max, unit,
+                                                         # min_included, max_included, condition (PRD-10)

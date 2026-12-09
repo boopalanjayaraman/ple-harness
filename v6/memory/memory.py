@@ -43,6 +43,7 @@ from .entities import (ActionEntry, AppAction, Calculation, Decision, Deliverabl
                        PrecedenceNone, QueryResult, RecordResult, RecordView, Reference, Requirement, SearchHit, SearchQuery, Source, ViewFiles,
                        WorkItem)
 from .requirement_rules import requirement_problems
+from .limits import limits_problems
 from .source_text import find_source_text
 from .plan import LIST_FIELDS, as_list, item_from_row, next_plan_item, next_ready, plan_order
 from .source_check import check_quote, find_document
@@ -194,7 +195,7 @@ class Memory:
       if problem:
         return problem
       record.source_text, problem = find_source_text(self.conn, record)
-      return problem
+      return problem or limits_problems(record.limits, record.source_text)
     if isinstance(record, Fact):
       return check_quote(self.conn, record.source.document, record.source.page, record.quote)
     if isinstance(record, Finding):

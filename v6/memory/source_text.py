@@ -17,8 +17,9 @@
 were quotes whose page was right but whose words were not, or quotes left out.
 
 How the passage is found, on the cited page of the cited document:
-  1. A cell or row cited in a workbook ("cell": "B7" or "row 7", page "sheet Rates"): that cell, or the row with its
-     column names.
+  1. A cell or row cited in a table ("cell": "B7" or "row 7"): of a workbook's sheet (page "sheet Rates"), or of a
+     table intake extracted from a PDF page (page "p12 table 2", as search and get show it; PRD-11 item 18): that
+     cell, or the row with its column names.
   2. A quote: the same words on the page, ignoring spacing, case, punctuation and number formats (9.5 % and 9.5
      percent; 1,200 and 1200; 8.50 and 8.5; a date with or without 00:00:00): the matching passage is stored.
   3. Not found exactly: the closest passage of the same length; stored when it is close enough (CLOSE_ENOUGH of its
@@ -161,12 +162,17 @@ def clause_text(text: str, clause: str) -> str:
   return rest[:following.start() if following else 1500].strip()[:1500]
 
 
-def cell_text(conn: sqlite3.Connection, doc_id: int, sheet: str, cell: str) -> tuple[str, str]:
-  """A workbook cell's value, or a row with its column names."""
-  location = sheet if sheet.startswith("sheet ") else f"sheet {sheet}"
-  row = conn.execute("SELECT rows FROM doc_tables WHERE document_id = ? AND location = ?", (doc_id, location)).fetchone()
+def cell_text(conn: sqlite3.Connection, doc_id: int, page: str, cell: str) -> tuple[str, str]:
+  """A table cell's value, or a row with its column names: a workbook sheet, or a table extracted from a PDF page."""
+  # 1. The table: by its location as given ("p12 table 2", "sheet Rates"), else a sheet of that name.
+  locations = [page.strip(), page.strip() if page.startswith("sheet ") else f"sheet {page.strip()}"]
+  row = next((r for loc in locations for r in [conn.execute(
+      "SELECT rows FROM doc_tables WHERE document_id = ? AND location = ?", (doc_id, loc)).fetchone()] if r), None)
+  location = locations[0]
   if not row:
-    return "", f"no {location} in this workbook"
+    tables = [r[0] for r in conn.execute("SELECT location FROM doc_tables WHERE document_id = ? ORDER BY id LIMIT 8",
+                                         (doc_id,))]
+    return "", f"no table {location!r} in this document; its tables include: {', '.join(tables) or 'none'}"
   table = json.loads(row[0] or "[]")
   ref = cell.strip()
   numbered = re.fullmatch(r"(?:row\s*)?(\d+)", ref, re.I)

@@ -135,6 +135,27 @@ class RegisterTest(unittest.TestCase):
     self.assertTrue(notes and "std/rev3.pdf" in notes[0].detail)
 
 
+class AdoptionTest(unittest.TestCase):
+
+  def test_a_requirement_from_a_document_nothing_adopts_is_noted_and_a_range_fills_the_value(self):
+    task = Task()
+    doc = task.memory.add_document(Document(path="data/supplier.pdf", kind="pdf", size=1, title="Supplier data"))
+    task.memory.add_page(Page(document_id=doc, location="p1", heading="", text="Curing between 10 and 30 C."))
+    fields = {"rule": "curing range", "quote": "between 10 and 30 C",
+              "source": Source(document="data/supplier.pdf", page="p1", clause="Table 3"),
+              "limits": {"parameter": "curing temperature", "min": 10, "max": 30, "unit": "C"}}
+    self.assertTrue(task.memory.add_record(Requirement(**fields)).accepted)
+    notes = {p.kind: p for p in task.check().problems}
+    self.assertIn("req-4", notes["requirement adopted by nothing"].detail)
+    self.assertFalse(notes["requirement adopted by nothing"].blocking)
+    # Adopted: the clause that adopts it named in cites; the register shows the range as its value.
+    task.memory.update_record("req-4", {"cites": [{"document": "std/rev3.pdf", "clause": "3.1"}]})
+    self.assertNotIn("requirement adopted by nothing", {p.kind for p in task.check().problems})
+    task.write()
+    self.assertIn(["req-4", "Supplier data", "Table 3", "between 10 and 30 C", "10 to 30", "W01"][:5],
+                  [r[:5] for r in task.rows()])
+
+
 class CitationTest(unittest.TestCase):
 
   def test_check_uses_the_references_to_list_cited_clauses_with_no_record(self):

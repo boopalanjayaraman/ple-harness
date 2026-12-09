@@ -71,8 +71,10 @@ You are working on one plan item; its brief gives its goal, steps, inputs, outpu
    quote (record); code checks the quote. Later items rely on these records, not on this conversation. Record a
    requirement for every rule you apply: one clause per record (a section, table or figure number; never a range
    such as 4.7-4.14), the document with its revision, the requirement in words, and the governing number with its
-   unit whenever the clause states one. Record requirements only from governing documents: a superseded or
-   non-adopted document belongs in a finding, never in the register. When a calculation or design choice applies a
+   unit whenever the clause states one. Record requirements from governing documents, and from documents a
+   governing clause or the instruction adopts as the basis, such as a data sheet's table (name the adopting clause
+   in cites; give a range its limits). A superseded document belongs in a finding; a value nothing adopts is a fact;
+   neither goes in the register. When a calculation or design choice applies a
    requirement, name its id. Register only what you applied: padded rows or rows with wrong numbers count against
    the register. Name the clauses each requirement cites as its basis in cites ({{document, clause}}, as the text
    writes them); code maps the cited names to task files. In the resolve-citations item, record each cited clause

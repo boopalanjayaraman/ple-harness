@@ -36,9 +36,13 @@ class Task:
     self.memory.add_page(Page(document_id=book, location="sheet Rates", heading="Rates", text="class rate"))
     self.memory.add_table(DocTable(document_id=book, location="sheet Rates", title="Rates",
                                    rows=[["class", "rate"], ["Electrician", 52.1], ["Lineman", 61.3]]))
+    sheet = self.memory.add_document(Document(path="supplier.pdf", kind="pdf", size=1, title="Supplier data"))
+    self.memory.add_page(Page(document_id=sheet, location="p3", heading="", text="Table 3 curing 10 30 C"))
+    self.memory.add_table(DocTable(document_id=sheet, location="p3 table 1", title="Table 3",
+                                   rows=[["property", "min", "max", "unit"], ["curing temperature", 10, 30, "C"]]))
 
-  def record(self, quote="", page="p2", clause="3.6", document="rfp.pdf", cell=""):
-    return self.memory.add_record(Requirement(rule="the model's own words", quote=quote,
+  def record(self, quote="", page="p2", clause="3.6", document="rfp.pdf", cell="", limits=None):
+    return self.memory.add_record(Requirement(rule="the model's own words", quote=quote, limits=limits or {},
                                               source=Source(document=document, page=page, clause=clause, cell=cell)))
 
   def stored(self, result):
@@ -78,6 +82,28 @@ class SourceTextTest(unittest.TestCase):
     self.assertEqual(task.stored(cell), "52.1")
     row = task.record(document="rates.xlsx", page="sheet Rates", clause="Lineman", cell="row 3")
     self.assertEqual(task.stored(row), "class: Lineman; rate: 61.3")
+
+
+class TableRowAndLimitsTest(unittest.TestCase):
+
+  def test_a_pdf_table_row_can_be_cited(self):
+    task = Task()
+    row = task.record(document="supplier.pdf", page="p3 table 1", clause="Table 3", cell="row 2")
+    self.assertEqual(task.stored(row), "property: curing temperature; min: 10; max: 30; unit: C")
+    wrong = task.record(document="supplier.pdf", page="p3 table 9", clause="Table 3", cell="row 2")
+    self.assertIn("its tables include: p3 table 1", wrong.reason)
+
+  def test_limits_are_checked_against_the_source_text(self):
+    task = Task()
+    def limits(**given):
+      return task.record(document="supplier.pdf", page="p3 table 1", clause="Table 3", cell="row 2",
+                         limits={"parameter": "curing temperature", "unit": "C", **given})
+    self.assertTrue(limits(min=10, max=30).accepted)
+    self.assertTrue(limits(min="10.0").accepted)                        # the same number, written differently
+    self.assertIn("min 30 is above max 10", limits(min=30, max=10).reason)
+    self.assertIn("25 not found in the source text", limits(min=10, max=25).reason)
+    self.assertIn("need their unit", limits(min=10, max=30, unit="").reason)
+    self.assertIn("a min, a max, or both", limits().reason)
 
 
 if __name__ == "__main__":
