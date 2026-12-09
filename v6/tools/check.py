@@ -32,7 +32,11 @@ async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
   del args
   spec = await load_spec(ctx.memory, ctx.session, ctx.workspace)
   report = await check(spec, ctx.session, ctx.memory)
-  if report.ok:
-    return ToolOutput(text=f"all checked outputs are right: {', '.join(report.checked) or 'none recorded'}")
-  lines = [f"- {p.output}: {p.kind}: {p.detail}" for p in report.problems]
-  return ToolOutput(text=f"{len(report.problems)} problems\n" + "\n".join(lines))
+  # Problems stop finish; coverage notes are shown apart, as things to look at.
+  problems = [f"- {p.output}: {p.kind}: {p.detail}" for p in report.problems if p.blocking]
+  notes = [f"- {p.kind}: {p.detail}" for p in report.problems if not p.blocking]
+  text = (f"{len(problems)} problems\n" + "\n".join(problems)) if problems else \
+      f"all checked outputs are right: {', '.join(report.checked) or 'none recorded'}"
+  if notes:
+    text += "\ncoverage notes (they do not stop finish):\n" + "\n".join(notes)
+  return ToolOutput(text=text)

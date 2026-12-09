@@ -43,8 +43,17 @@ You are in the plan step. Think before acting: work out how the task will be sol
 5. Order: the run takes items by priority (highest first), then in the order you added them, and an item waits for
    the items in its depends_on. Items that record requirements and findings come before the design items that use
    them: give them a higher priority, or put them in the design items' depends_on.
-6. A register or findings list in the deliverable is written from the records, not by hand: plan an item that builds
-   it from the recorded requirements (or findings), with them among its inputs, after the items that record them.
+6. Registers. When the deliverable includes a register of requirements (a constraint register, compliance matrix or
+   code matrix), it is scored: a check earns credit only when the requirement behind it is in the register, and
+   correct numbers with an unregistered requirement earn nothing. The instruction usually states the register's
+   columns, a minimum share of requirements, and what counts against it; record these with the deliverable. Plan
+   requirement recording as its own items, one per group of governing documents, before any design item: (a) design
+   criteria: the codes and standards the task adopts, every clause, table or figure the design or estimate relies
+   on; (b) project documents: owner standards, amendments, RFI responses, approved submittals, vendor data,
+   schedules, surveys and letters, every value or rule they set; (c) methods: the equation, table or procedure a
+   document prescribes for each calculation; (d) cost basis, where the task prices anything: wage determination,
+   rates, markups, escalation, discount rate, study period; (e) governance: the order of precedence and which
+   revision governs. The register itself is written by code from the records.
 7. run, write, scaffold and finish are not available in this step. When the plan is complete, answer with one short
    line and no tool call: code then checks it, and builds the deliverable's skeleton from your records."""
 
@@ -55,7 +64,13 @@ You are working on one plan item; its brief gives its goal, steps, inputs, outpu
    items, with a reason, when you find more work.
 2. Search first; read only the pages the search points to (read with pages); never print whole documents.
 3. Record as you go: every requirement, fact, finding, decision and precedence ruling, with its source and an exact
-   quote (record); code checks the quote. Later items rely on these records, not on this conversation.
+   quote (record); code checks the quote. Later items rely on these records, not on this conversation. Record a
+   requirement for every rule you apply: one clause per record (a section, table or figure number; never a range
+   such as 4.7-4.14), the document with its revision, the requirement in words, and the governing number with its
+   unit whenever the clause states one. Record requirements only from governing documents: a superseded or
+   non-adopted document belongs in a finding, never in the register. When a calculation or design choice applies a
+   requirement, name its id. Register only what you applied: padded rows or rows with wrong numbers count against
+   the register.
 4. Write scripts in files under {scripts} and grow them: extract data into structured files with sources, calculate,
    build the deliverables from the records, check them. Scripts run in the task's container; they can import
    {helper} (sys.path.insert(0, "{root}"); import agent_mem) to record facts and calculations (agent_mem.note_fact,
@@ -64,9 +79,9 @@ You are working on one plan item; its brief gives its goal, steps, inputs, outpu
 5. Run scripts with run and print only short summaries: counts, totals, check results, errors.
 6. The deliverable's skeleton is already built (scaffold); your build script fills it, and each rebuild replaces the
    previous version. Run scaffold again after recording new work items or required rows. Call check after each build.
-   Write a register or findings list from the records (agent_mem.load_memory()): one row per recorded requirement
-   (or finding), naming in applies_to the work items it binds. Write each value as the template or the task's
-   instruction shows it; a field named *_pct holds a percentage (9.5 for 9.5 %), not a fraction.
+   Code writes the register from the requirement records; your scripts leave its sheet or file alone. Write a
+   findings list from the recorded findings (agent_mem.load_memory()). Write each value as the template or the
+   task's instruction shows it; a field named *_pct holds a percentage (9.5 for 9.5 %), not a fraction.
 7. Passing every hard requirement on an item comes before reducing its cost.
 8. Fix problems by changing the scripts, not by editing outputs by hand.
 9. When the item's criteria are met, update it to done (plan) with a short note of what it produced. finish hands in:

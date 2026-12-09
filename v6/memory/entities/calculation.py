@@ -27,3 +27,4 @@ class Calculation:
   inputs: list[str] = field(default_factory=list)   # ids of the facts it used
   unit: str = ""
   work_item: str = ""
+  requirements: list[str] = field(default_factory=list)   # the ids of the requirements it applies

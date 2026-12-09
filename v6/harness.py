@@ -44,8 +44,11 @@ Decisions:
     sheets and headers and every record kind's fields, so it plans without reading; a plan sent back always gets its
     few calls; once the plan passes, code builds the deliverable's skeleton (scaffold).
   - The outcome says what happened: "finished" only when the last review adds nothing and no item is pending and
-    the check passes; otherwise "fix round cap" or "work budget used", and the best version is handed in.
+    the check passes; otherwise "fix round cap" or "work left after review", and the best version is handed in.
   - The plan is written to the run log after the plan step, after a send-back, after each round and at the end.
+  - The register is written by code from the requirement records (deliverables/register.py): after any call whose
+    tools changed the requirements, and again at hand-in before the zips are rebuilt. The model's scripts do not
+    write it.
   - Records enforced: after 8 work calls with no requirement recorded (the $2 run recorded none in 34 calls), the
     model is told, and the item that records the requirements (or a new one) goes to the top of the plan, above
     fix items; if another item was being worked on, its stretch ends and it goes back to pending. Once per run.
@@ -65,6 +68,7 @@ from .context.builder import ContextBuilder
 from .context.entities import FixedOpening
 from .deliverables.check import check
 from .deliverables.package import package
+from .deliverables.register import write_register
 from .deliverables.scaffold import scaffold
 from .deliverables.spec import load_spec
 from .entities import LoopSettings, ModelRequest, NoAnswer
@@ -133,6 +137,7 @@ class Run:
     self.versions: list[Version] = []
     self.now: dict[str, Any] = {}   # the current stretch, shown in state.json
     self.work_calls = 0          # calls in work and fix stretches so far
+    self.requirements_seen = 0   # the last requirement version the register was written from
     self.requirements_raised = False
 
   async def go(self) -> str:
@@ -248,7 +253,7 @@ class Run:
         if not await self._work_left():
           self.outcome = "finished"
           return
-        self.outcome = "fix round cap" if round_number >= self.settings.fix_rounds else "work budget used"
+        self.outcome = "fix round cap" if round_number >= self.settings.fix_rounds else "work left after review"
         break
       round_number += 1
       if round_number > self.settings.fix_rounds:
@@ -465,7 +470,20 @@ class Run:
       if result is not None and result.finished:
         finished = True
         self.final_message = result.final_message or self.final_message
+    await self._register_if_changed()
     return finished
+
+  async def _register_if_changed(self) -> None:
+    """The register rewritten from the records when the requirements changed since it was last written."""
+    latest = self.memory.conn.execute("SELECT COALESCE(MAX(row), 0) FROM records WHERE kind = 'requirement'").fetchone()[0]
+    if latest == self.requirements_seen:
+      return
+    self.requirements_seen = latest
+    result = await write_register(await load_spec(self.memory, self.session, self.settings.memory_dir), self.memory,
+                                  self.session)
+    if result.file:
+      await self._note(f"register: {result.rows} rows written to {result.file}, {result.left_out} left out"
+                       + (f"; {result.note}" if result.note else ""))
 
   def _remember(self, conversation: list[dict[str, Any]], message: dict[str, Any]) -> None:
     """Adds a message to the stretch's conversation and to messages.jsonl in memory's folder."""
@@ -542,6 +560,10 @@ class Run:
   async def _hand_in(self) -> None:
     """Zips rebuilt from their members, the deliverables checked, and the final message set."""
     spec = await load_spec(self.memory, self.session, self.settings.memory_dir)
+    written = await write_register(spec, self.memory, self.session)
+    if written.file:
+      await self._note(f"hand-in register: {written.rows} rows, {written.left_out} left out"
+                       + (f"; {written.note}" if written.note else ""))
     packed = await package(spec, self.session)
     report = await check(spec, self.session, self.memory)
     problems = "; ".join(f"{p.output}: {p.kind}" for p in report.problems[:10]) or "none"

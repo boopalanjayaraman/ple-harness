@@ -35,6 +35,7 @@ Decisions:
   - The entry copy is made in a temporary folder outside every git repository: the kit lists an entry's files with
     git, and inside this repository the copy would sit in a git-ignored folder and list as empty.
   - A summary is saved after every task (<version>/runs/score/<time>-<label>/), so a stopped run keeps what finished.
+  - The holdout tasks (devtools/holdouts.txt) are refused: they are never used for tuning.
   - Each task's summary also holds a per-item report (devtools/item_report.py) from the grader's output files and the
     deliverable; table.md opens with the failed checks counted by cause, then the per-item table.
 """
@@ -53,12 +54,14 @@ import sys
 import tempfile
 from dataclasses import asdict
 
-from item_report import find_trials, item_reports, items_markdown
+from item_report import find_trials, item_reports, items_markdown, register_figures, register_line
 
 HERE = pathlib.Path(__file__).resolve().parent.parent   # the entry (what the kit builds): the repo's top folder
 # The test model's prepared answers, per version (relative to the version's folder); --replay overrides.
 REPLAY = {"v5": "tests/replay_minimal.json", "v6": "replay_loop.json"}
 TASKS = ["mv-conveyance-study", "data-center-site-model", "landscape-sheet-revision"]   # one of each kind
+HOLDOUTS = [line.strip() for line in (pathlib.Path(__file__).parent / "holdouts.txt").read_text().splitlines()
+            if line.strip() and not line.startswith("#")]
 PARTS = {"mean_p": "p", "hard_pass_rate": "h", "mean_objective": "O'", "register_recall_hard": "register"}
 
 
@@ -158,7 +161,9 @@ def table(summary: dict, before: dict | None) -> str:
   if summary.get("stopped"):
     lines += ["", f"Stopped: {summary['stopped']}"]
   if items:
-    lines += ["", "## Per item", "", *items.splitlines()[2:]]
+    lines += ["", "## Per item", ""]
+    lines += [register_line(r["task"], r["register"]) for r in summary.get("tasks", []) if r.get("register")]
+    lines += ["", *items.splitlines()[2:]]
   return "\n".join(lines) + "\n"
 
 
@@ -181,6 +186,7 @@ def add_items(summary: dict, run_dir: pathlib.Path) -> None:
       row = {"task": task}
       summary["tasks"].append(row)
     row["items"] = [asdict(r) for r in item_reports(task, trial)]
+    row["register"] = asdict(register_figures(trial))
 
 
 def main() -> int:
@@ -220,6 +226,10 @@ def main() -> int:
   if args.spend_limit and not prices:
     ap.error("--spend-limit needs --prices")
   tasks = [t.strip() for t in args.tasks.split(",") if t.strip()]
+  if set(tasks) & set(HOLDOUTS):
+    print(f"refused: holdout tasks are never used for tuning: {', '.join(sorted(set(tasks) & set(HOLDOUTS)))}",
+          file=sys.stderr)
+    return 2
   changed = {t: why for t in tasks if (why := task_changed(args.tasks_dir, t))}
   if changed:
     print("\n".join(f"refused {t}: {why}" for t, why in changed.items()), file=sys.stderr)

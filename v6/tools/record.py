@@ -24,6 +24,7 @@ the next accepted record closes it.
 
 from __future__ import annotations
 
+import posixpath
 from typing import Any
 
 from .entities import ToolContext, ToolOutput, ToolSpec
@@ -53,8 +54,16 @@ def absolute_paths(fields: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     return task_path(ctx, path)
   fields = dict(fields)
   fields["name"] = under_root(fields.get("name", ""))
-  if isinstance(fields.get("expected"), dict) and "template" in fields["expected"]:
-    fields["expected"] = {**fields["expected"], "template": under_root(fields["expected"]["template"])}
+  expected = fields.get("expected")
+  if isinstance(expected, dict) and "template" in expected:
+    expected = {**expected, "template": under_root(expected["template"])}
+  # The register's file: a bare name is a file beside this deliverable (a zip's member); else as any path.
+  if isinstance(expected, dict) and isinstance(expected.get("register"), dict) and expected["register"].get("file"):
+    file = str(expected["register"]["file"])
+    beside = posixpath.join(posixpath.dirname(fields["name"]), file) if "/" not in file else under_root(file)
+    expected = {**expected, "register": {**expected["register"], "file": beside}}
+  if expected is not None:
+    fields["expected"] = expected
   return fields
 
 
@@ -63,7 +72,7 @@ async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
   # 1. A deliverable entry: what the task asks to hand in (deliverable preparation reads these).
   if kind == "deliverable":
     fields = absolute_paths(fields, ctx)
-    problems = shape_problems(fields.get("name", ""), fields.get("expected", {}))
+    problems = shape_problems(fields.get("name", ""), fields.get("expected", {}), str(fields.get("format", "")))
     if problems:
       return ToolOutput(text="", ok=False, error="deliverable not recorded: " + "; ".join(problems), error_key="record")
     entry = DeliverableEntry(**{k: v for k, v in fields.items() if k in DeliverableEntry.__dataclass_fields__})

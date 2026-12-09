@@ -1,0 +1,8 @@
+# Holdout tasks (confirmed Dec 9, 2026): never used for tuning, and their graders are never read.
+# devtools/score.py refuses to run them.
+fire-test-validation-memo
+permission-to-operate-memo
+solar-witness-test-package
+frame-extension-method
+emergency-spillway-check
+eor-review-corrections

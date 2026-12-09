@@ -22,5 +22,6 @@ class CheckProblem:
   output: str                     # the output's name
   kind: str                       # missing file, wrong name, missing sheet, missing column, formula not live,
                                   # will not open, member in a subfolder, member missing, app output not found,
-                                  # precedence not set
+                                  # precedence not set, register format, and the coverage kinds
   detail: str
+  blocking: bool = True           # False for coverage notes: reported, but they do not stop finish

@@ -14,7 +14,7 @@
 
 """Decision: an interpretation or design choice."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .source import Source
 
@@ -28,3 +28,4 @@ class Decision:
   work_item: str = ""
   source: Source | None = None    # when a document settles it (then a quote is required)
   quote: str = ""
+  requirements: list[str] = field(default_factory=list)   # the ids of the requirements it applies

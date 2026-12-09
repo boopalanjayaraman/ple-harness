@@ -26,4 +26,5 @@ class CheckReport:
 
   @property
   def ok(self) -> bool:
-    return not self.problems
+    """No blocking problem (coverage notes are reported, but do not count)."""
+    return not any(p.blocking for p in self.problems)

@@ -33,10 +33,13 @@ SHAPES = {
     "sheets": 'a list of {"name": sheet name, "header": [column names]}',
     "live_formulas": '{sheet name: [column names that must hold formulas]}',
     "rows": "{sheet name: [[the values of the sheet's first columns for one required row], ...]}",
+    "register": ('{"sheet": its sheet, "columns": [its columns, in order], "file": the workbook or CSV holding it when '
+                 'this deliverable is a zip, "min_share": the least share of requirements the instruction asks for, '
+                 '"counts_against": what counts against it, in the instruction\'s words}'),
 }
 
 
-def shape_problems(name: str, expected: Any) -> list[str]:
+def shape_problems(name: str, expected: Any, format_: str = "") -> list[str]:
   """What is wrong with an entry's name and expected contents; empty when it is right."""
   problems = []
   # 1. The name, and expected as a mapping of known keys.
@@ -67,6 +70,16 @@ def shape_problems(name: str, expected: Any) -> list[str]:
     if not (isinstance(rows, dict) and all(isinstance(keys, list) and all(text_list(k) for k in keys)
                                            for keys in rows.values())):
       problems.append(f"rows must be {SHAPES['rows']}")
+  if "register" in expected:
+    register = expected["register"]
+    good = (isinstance(register, dict) and text_list(register.get("columns")) and register.get("columns")
+            and isinstance(register.get("sheet", ""), str) and isinstance(register.get("file", ""), str)
+            and isinstance(register.get("counts_against", ""), str)
+            and (register.get("min_share") is None or isinstance(register.get("min_share"), (int, float))))
+    if not good:
+      problems.append(f"register must be {SHAPES['register']}")
+    elif format_ == "zip" and not register.get("file"):
+      problems.append("register.file: name the workbook or CSV inside the zip that holds the register")
   if "live_formulas" in expected:
     live = expected["live_formulas"]
     if not (isinstance(live, dict) and all(text_list(v) for v in live.values())):

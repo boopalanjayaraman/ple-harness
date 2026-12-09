@@ -16,5 +16,6 @@
 
 from .check_result import CheckResult
 from .item_report import ItemReport
+from .register_figures import RegisterFigures
 
-__all__ = ["CheckResult", "ItemReport"]
+__all__ = ["CheckResult", "ItemReport", "RegisterFigures"]

@@ -23,8 +23,10 @@ RECORD_FIELDS = """Record fields (record kind=..., fields={...}). A source is {"
 the location as search and read show it ("p12", "sheet Rates"; a number alone is the document's n-th page),
 "clause": section, table or row}. The quote must be text found at that source. Give "id" only to update a record
 that already exists (the id record gave back); a new record never has an id.
-- requirement: rule, source, quote; optional work_item (the work items it binds, comma-separated, e.g. "W01, W02";
-  "" = every work item), hard (true/false, default true), value, unit, condition, status (open, applied, met,
+- requirement: rule, source (with one clause: a section, table or figure number, never a range), quote, document
+  (the document as a register names it: number or title with its revision); value and unit, required whenever the
+  quoted clause states a number; optional work_item or applies_to (the work items it binds, comma-separated, e.g.
+  "W01, W02"; "" = every work item), hard (true/false, default true), condition, status (open, applied, met,
   failed, superseded).
   e.g. {"rule": "Minimum cover over ducts under roads", "value": "36", "unit": "in", "work_item": "W01",
   "source": {"document": "criteria/Standard_Rev3.pdf", "page": "p14", "clause": "3.2.1"}, "quote": "not less than
@@ -35,13 +37,16 @@ that already exists (the id record gave back); a new record never has an id.
   e.g. {"conflict": "Breaker setting 560 A on the one-line, 640 A in the schedule", "sources": [{"document": "...",
   "page": "p1"}, {"document": "...", "page": "sheet Settings"}], "quotes": ["560A", "640"], "decision": "640 A",
   "reason": "the schedule is the later revision"}
-- decision: question, choice, reason; optional options, work_item, and source with quote when a document settles it.
+- decision: question, choice, reason; optional options, work_item, requirements (ids of the requirements it
+  applies), and source with quote when a document settles it.
 - calculation: name, result, script (the script file that computed it); optional function, inputs (ids of the facts
-  used), unit, work_item.
+  used), requirements (ids of the requirements it applies), unit, work_item.
 - work_item: item_id (as the task names it, e.g. "W01"); optional kind, status (open, in progress, done), note.
 - precedence: document, status (governing, current, superseded, unknown), source, quote; rank (1 = highest) for
   governing and current.
 - precedence_none: reason; optional documents_checked (a list of paths).
 - deliverable: name (the exact output path, or "final message"), format, expected with any of template (a path),
   members, sections, columns (lists of names), sheets ([{"name": ..., "header": [...]}]), live_formulas ({sheet:
-  [columns]}), rows ({sheet: [[the values of the sheet's first columns, one list per required row], ...]})."""
+  [columns]}), rows ({sheet: [[the values of the sheet's first columns, one list per required row], ...]}),
+  register ({"sheet": ..., "columns": [...], "file": the workbook or CSV inside a zip, "min_share": the least share
+  of requirements the instruction asks for, "counts_against": what the instruction says counts against it})."""

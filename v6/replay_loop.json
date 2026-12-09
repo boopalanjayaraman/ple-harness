@@ -2,11 +2,15 @@
   {"phase": "plan", "tool_calls": [
     {"name": "search", "arguments": {"words": "deliverable"}},
     {"name": "record", "arguments": {"kind": "deliverable", "fields": {"name": "output/test_model_note.md", "format": "md", "expected": {"sections": ["Summary"]}}}},
+    {"name": "record", "arguments": {"kind": "deliverable", "fields": {"name": "output/test_model_register.xlsx", "format": "xlsx", "expected": {
+      "sheets": [{"name": "Register", "header": ["req_id", "document", "clause", "requirement", "value", "applies_to"]}],
+      "register": {"sheet": "Register", "columns": ["req_id", "document", "clause", "requirement", "value", "applies_to"]}}}}},
     {"name": "record", "arguments": {"kind": "work_item", "fields": {"item_id": "W01", "kind": "test"}}},
-    {"name": "plan", "arguments": {"action": "add", "fields": {"kind": "plan", "text": "test model: settle precedence, note the requirements, write the note"}}},
-    {"name": "plan", "arguments": {"action": "add", "fields": {"text": "test model: note the requirements", "serves": ["W01"],
-      "steps": ["run: list the task folder"], "inputs": ["task files"], "outputs": ["requirements"], "criteria": ["the folder is listed"]}}},
-    {"name": "plan", "arguments": {"action": "add", "fields": {"text": "test model: write the note", "serves": ["W01", "test_model_note.md#Summary"],
+    {"name": "plan", "arguments": {"action": "add", "fields": {"kind": "plan", "text": "test model: settle precedence, record the requirements, write the note"}}},
+    {"name": "plan", "arguments": {"action": "add", "fields": {"text": "test model: record the requirements", "serves": ["W01"], "priority": 50,
+      "steps": ["search", "record"], "inputs": ["task files"],
+      "outputs": ["requirements: design criteria, project documents, methods, governance"], "criteria": ["the folder is listed"]}}},
+    {"name": "plan", "arguments": {"action": "add", "fields": {"text": "test model: write the note", "serves": ["W01", "test_model_note.md#Summary", "test_model_register.xlsx/Register"],
       "steps": ["write the Summary", "check", "finish"], "inputs": ["requirements"], "outputs": ["output/test_model_note.md"], "criteria": ["check passes"]}}}]},
   {"phase": "plan", "text": "test model: plan complete"},
   {"phase": "work", "tool_calls": [
@@ -14,6 +18,7 @@
     {"name": "plan", "arguments": {"action": "update", "id": "plan-1", "fields": {"status": "done"}}}]},
   {"phase": "work", "tool_calls": [
     {"name": "run", "arguments": {"command": "ls; python3 --version"}},
+    {"name": "record", "arguments": {"kind": "decision", "fields": {"question": "test model: which folder", "choice": "output", "reason": "the instruction names it"}}},
     {"name": "plan", "arguments": {"action": "update", "id": "plan-3", "fields": {"status": "done", "note": "folder listed"}}}]},
   {"phase": "work", "tool_calls": [
     {"name": "write", "arguments": {"path": "output/test_model_note.md", "content": "Written by the test model.\n", "append": true}},

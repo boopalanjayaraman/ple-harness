@@ -42,6 +42,9 @@ Decisions:
     A check with no note is "unknown"; then, where the run's copied memory.db exists, the item's recorded requirement
     values are looked for in the item's rows of the deliverable, and any not found make it "missing value".
   - A low objective is O below LOW_OBJECTIVE; an item with one and no failed check gets one "unknown".
+  - Register figures come from the output as given: the run's hard-requirement recall, rows filed and wrong rows,
+    and each item's missing rows. A recall per item is shown only if the output gives one (it has not so far); it is
+    never worked out from guesses about which requirements bind which item.
 """
 
 from __future__ import annotations
@@ -53,7 +56,7 @@ import re
 import sqlite3
 import zipfile
 
-from entities import CheckResult, ItemReport
+from entities import CheckResult, ItemReport, RegisterFigures
 
 LOW_OBJECTIVE = 0.5
 CAUSES = ("missing item", "missing value", "wrong value (numerical)", "wrong unit", "wrong choice (non-numerical)",
@@ -115,6 +118,25 @@ def item_reports(task: str, trial: pathlib.Path) -> list[ItemReport]:
   for item in sorted(set(rows or {}) - set(per_item)):
     reports.append(ItemReport(task=task, item=item, graded=False, in_deliverable=True))
   return reports
+
+
+def register_figures(trial: pathlib.Path) -> RegisterFigures:
+  """The run's register figures from the grader's metrics.json."""
+  metrics = json.loads((trial / "verifier" / "metrics.json").read_text())
+  per_item = metrics.get("per_item") or {}
+  return RegisterFigures(recall_hard=metrics.get("register_recall_hard"), rows_filed=metrics.get("register_rows_filed"),
+                         wrong_rows=metrics.get("register_wrong_rows"),
+                         missing_by_item={k: len(v.get("register_missing") or []) for k, v in per_item.items()},
+                         per_item_recall=any("register_recall" in v for v in per_item.values()))
+
+
+def register_line(task: str, figures: dict) -> str:
+  """One line per task: the register as the grader read it."""
+  recall = figures.get("recall_hard")
+  return (f"Register, {task}: {figures.get('rows_filed', '-')} rows filed, recall of hard requirements "
+          f"{'-' if recall is None else f'{recall:.0%}'}, {figures.get('wrong_rows', '-')} wrong rows; missing rows "
+          "per item: " + ", ".join(f"{k} {v}" for k, v in (figures.get("missing_by_item") or {}).items())
+          + ("" if figures.get("per_item_recall") else " (the grader's output gives no recall per item)"))
 
 
 def cause_of(message: str, in_deliverable: bool | None) -> str:

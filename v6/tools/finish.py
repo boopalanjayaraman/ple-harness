@@ -48,8 +48,9 @@ async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
   if not built:
     return ToolOutput(text="", ok=False, error="finish not accepted: no deliverable is built yet", error_key="finish")
   if not report.ok:
-    problems = "; ".join(f"{p.output}: {p.kind}: {p.detail}" for p in report.problems[:8])
-    return ToolOutput(text="", ok=False, error=f"finish not accepted: {len(report.problems)} check problems: {problems}",
+    blocking = [p for p in report.problems if p.blocking]
+    problems = "; ".join(f"{p.output}: {p.kind}: {p.detail}" for p in blocking[:8])
+    return ToolOutput(text="", ok=False, error=f"finish not accepted: {len(blocking)} check problems: {problems}",
                       error_key="finish")
   return ToolOutput(text="finish accepted: the work goes to review", finished=True, final_message=message,
                     error_key="finish")

@@ -24,9 +24,10 @@ The plan passes when:
      or exists already (a task file, a record id, a kind of record already recorded, the task instruction);
   5. requirements are recorded before design: some item records requirements, and every item serving a work item
      comes after an item that records requirements for that work item or for the whole task;
-  6. a register in the deliverable (a part whose name says "register") is built from the records: an item serving it
-     takes the recorded requirements as an input (on Dec 8 the only item serving the register recorded requirements
-     but never wrote the sheet, and the graded register held 1 row).
+  6. when the spec has a register, requirements are recorded by group: some recording item (its outputs name
+     requirements) covers each of design criteria, project documents, methods and governance, and cost basis when the
+     deliverable prices anything (a part or column naming cost, usd, price or rate). The register itself is written
+     by code from the records, so no item has to build it.
 
 Decisions:
   - Names are matched loosely (case and spacing ignored; a part matches its full name "file/sheet" or the sheet or
@@ -46,6 +47,14 @@ from ..memory.memory import Memory
 from .entities import PlanCheckReport
 
 FINAL_MESSAGE = "final message"
+# The groups of governing documents requirements are recorded from when there is a register, with the words that name
+# each in an item (the plan instructions' groups (a) to (e)).
+RECORDING_GROUPS = {"design criteria": ("design criteria", "criteria", "codes", "standards"),
+                    "project documents": ("project document",),
+                    "methods": ("method",),
+                    "cost basis": ("cost basis",),
+                    "governance": ("governance", "precedence")}
+PRICING_WORDS = ("cost", "usd", "price", "rate")
 ALWAYS_THERE = ("task instruction", "instruction", "task files", "templates", "file overview")
 
 
@@ -126,19 +135,26 @@ def check_plan(memory: Memory, spec: DeliverableSpec) -> PlanCheckReport:
   # 4. Every input produced earlier or there already; 5. requirements before design.
   report.problems += unproduced_inputs(memory, work)
   report.problems += design_before_requirements(work, work_items)
-  report.problems += register_not_built(report.parts, work)
+  if any(o.register is not None for o in spec.outputs):
+    report.problems += missing_recording_groups(spec, work)
   return report
 
 
-def register_not_built(parts: list[str], work: list[PlanItem]) -> list[str]:
-  """Rule 6: each register part is served by an item whose inputs include the recorded requirements."""
-  problems = []
-  for part in [p for p in parts if "register" in p.lower()]:
-    builders = [i for i in work if serves_part(i, part) and any("requirement" in norm(n) for n in i.inputs)]
-    if not builders:
-      problems.append(f"no item builds {part} from the recorded requirements: add (or change) an item that serves it "
-                      "with requirements among its inputs, after the item that records them")
-  return problems
+def missing_recording_groups(spec: DeliverableSpec, work: list[PlanItem]) -> list[str]:
+  """Rule 6: a recording item for each group of governing documents (cost basis only when anything is priced)."""
+  # 1. The groups this deliverable needs.
+  names = " ".join(deliverable_parts(spec) + [c for o in spec.outputs for s in o.sheets for c in s.header]
+                   + [c for o in spec.outputs for c in o.columns]).lower()
+  groups = dict(RECORDING_GROUPS)
+  if not any(word in names for word in PRICING_WORDS):
+    groups.pop("cost basis")
+
+  # 2. Each covered by a recording item that names it.
+  recording = [norm(" ".join([i.text, *map(str, i.outputs), *map(str, i.serves)])) for i in work
+               if any("requirement" in norm(o) for o in i.outputs)]
+  return [f"the deliverable has a register, and no requirement-recording item covers {group}: add one before the "
+          f"design items, naming the group in its outputs (for example \"requirements: {group}\")"
+          for group, words in groups.items() if not any(any(w in r for w in words) for r in recording)]
 
 
 def earlier_items(item: PlanItem, ordered: list[PlanItem]) -> list[PlanItem]:

@@ -19,7 +19,7 @@ import os
 import tempfile
 import unittest
 
-from v6.deliverables.entities import DeliverableSpec, OutputSpec, SheetSpec
+from v6.deliverables.entities import DeliverableSpec, OutputSpec, RegisterSpec, SheetSpec
 from v6.loop.plan_check import check_plan, deliverable_parts
 from v6.memory.entities import Document, PlanChange, WorkItem
 from v6.memory.memory import Memory
@@ -99,10 +99,19 @@ class PlanCheckTest(unittest.TestCase):
     plan.memory.plan(PlanChange("update", "plan-3", {"depends_on": ["plan-2"]}))
     self.assertNotIn("plan-3 needs 'requirements'", " ".join(plan.problems()))
 
-  def test_a_register_must_be_built_from_the_recorded_requirements(self):
+  def test_with_a_register_requirements_are_recorded_by_group(self):
     plan = Plan()
-    plan.memory.plan(PlanChange("update", "plan-4", {"inputs": ["sizes"]}))
-    self.assertIn("no item builds study.xlsx/Register from the recorded requirements", " ".join(plan.problems()))
+    with_register = spec()
+    with_register.outputs[0].register = RegisterSpec(file="/t/output/study.xlsx", sheet="Register",
+                                                     columns=["req_id", "document", "clause"])
+    with_register.outputs[0].sheets[0].header = ["item_id", "cost_usd"]   # the deliverable prices something
+    problems = " ".join(check_plan(plan.memory, with_register).problems)
+    for group in ("design criteria", "project documents", "methods", "cost basis", "governance"):
+      self.assertIn(f"covers {group}", problems)
+    for n, group in enumerate(("design criteria", "project documents", "methods", "cost basis", "governance")):
+      plan.add(text=f"record {group}", serves=["C01"], steps=["search", "record"], inputs=["task files"],
+               outputs=[f"requirements: {group}"], criteria=["recorded"], priority=50 - n)
+    self.assertNotIn("no requirement-recording item", " ".join(check_plan(plan.memory, with_register).problems))
 
   def test_the_ordering_problem_says_how_to_fix_it(self):
     plan = Plan()

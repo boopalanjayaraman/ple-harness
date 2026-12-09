@@ -42,6 +42,7 @@ from .entities import (ActionEntry, AppAction, Calculation, Decision, Deliverabl
                        ErrorEntry, Fact, Finding, GeometryItem, ImageEntry, Page, PlanChange, PlanItem, Precedence,
                        PrecedenceNone, QueryResult, RecordResult, RecordView, Requirement, SearchHit, SearchQuery, Source, ViewFiles,
                        WorkItem)
+from .requirement_rules import requirement_problems
 from .plan import LIST_FIELDS, as_list, item_from_row, next_plan_item, next_ready, plan_order
 from .source_check import check_quote, find_document
 
@@ -184,7 +185,10 @@ class Memory:
 
   def _source_problem(self, record: AnyRecord) -> str:
     """"" when the record's quotes are at their sources (or it needs none); else the reason."""
-    if isinstance(record, (Requirement, Fact)):
+    if isinstance(record, Requirement):
+      return requirement_problems(record) or check_quote(self.conn, record.source.document, record.source.page,
+                                                         record.quote)
+    if isinstance(record, Fact):
       return check_quote(self.conn, record.source.document, record.source.page, record.quote)
     if isinstance(record, Finding):
       if not record.sources or len(record.sources) != len(record.quotes):
@@ -571,6 +575,11 @@ def fts_terms(words: str) -> str:
 def record_from_fields(kind: str, fields: dict[str, Any]) -> AnyRecord:
   """A record entity from its stored fields (sources rebuilt as Source objects)."""
   fields = dict(fields)
+  # applies_to is the register's name for the work items a requirement binds.
+  if "applies_to" in fields and "work_item" not in fields:
+    fields["work_item"] = fields.pop("applies_to")
+  if isinstance(fields.get("work_item"), list):
+    fields["work_item"] = ", ".join(str(w) for w in fields["work_item"])
   # A clause given beside the source, not inside it (11 requirements were refused for it on Dec 8): moved into it.
   cls = KINDS[kind][0]
   if "clause" in fields and "clause" not in cls.__dataclass_fields__ and isinstance(fields.get("source"), dict):

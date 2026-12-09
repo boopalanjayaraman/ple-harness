@@ -27,6 +27,9 @@ Decisions:
   - Records behind the outputs: when a deliverable part is a register (its name says so), check fails while no
     requirement is recorded; when one is a findings list, while no finding is recorded. The build writes these from
     the records, so an empty memory means an empty or made-up register.
+  - The register, when the spec names one: its file and sheet are there with the spec's columns, and every row has
+    a document and one clause (no range). Coverage notes too, which are reported but do not stop finish: calculations
+    and decisions that name no requirement they apply, and governing documents no requirement was recorded from.
   - Percentages as the spec names them: a field named *_pct (or "percent") holds a percentage (9.5 for 9.5 %). When
     every such value in a sheet is below 1 (0.095, 0.045, ...), they were written as fractions, and check says so,
     unless the template formats those cells as percentages (then a fraction is right). The template is read first;
@@ -50,7 +53,8 @@ from typing import Any
 
 from ..memory.entities import DeliverableEntry
 from ..memory.memory import Memory
-from .entities import CheckProblem, CheckReport, DeliverableSpec, OutputSpec, SheetSpec
+from ..memory.requirement_rules import LIST, RANGE
+from .entities import CheckProblem, CheckReport, DeliverableSpec, OutputSpec, RegisterSpec, SheetSpec
 
 
 def same_name(name: str) -> str:
@@ -66,6 +70,10 @@ async def check(spec: DeliverableSpec, session: Any, memory: Memory) -> CheckRep
                                         "no document is marked governing (record kind=precedence), and no "
                                         "precedence_none decision is recorded"))
   report.problems += missing_records(spec, memory)
+  register = next((o.register for o in spec.outputs if o.register is not None), None)
+  if register is not None:
+    report.problems += await register_problems(register, session)
+    report.problems += coverage_notes(memory)
   by_name = {posixpath.basename(o.name): o for o in spec.outputs}
   for output in spec.outputs:
     if output.format in ("app", "final message"):
@@ -186,6 +194,63 @@ def check_workbook(output: OutputSpec, data: bytes) -> list[CheckProblem]:
   return problems
 
 
+async def register_problems(register: RegisterSpec, session: Any) -> list[CheckProblem]:
+  """The register's format: its file and sheet, the spec's columns, a document and one clause on every row."""
+  # 1. Its rows, from the CSV or the workbook's sheet.
+  try:
+    data = await session.read_file(register.file)
+  except Exception:  # pylint: disable=broad-except
+    return [CheckProblem(register.file, "register format", "the register's file is not there")]
+  if register.file.lower().endswith(".csv"):
+    rows = list(csv.reader(io.StringIO(data.decode("utf-8-sig", "replace"))))
+  else:
+    import openpyxl  # pylint: disable=import-outside-toplevel
+    book = openpyxl.load_workbook(io.BytesIO(data), read_only=True)
+    sheet = register.sheet or book.sheetnames[0]
+    if sheet not in book.sheetnames:
+      return [CheckProblem(register.file, "register format", f"no sheet {sheet}")]
+    rows = [list(r) for r in book[sheet].iter_rows(values_only=True)]
+
+  # 2. The columns, then each row's document and clause.
+  header = [same_name(h) for h in (rows[0] if rows else [])]
+  problems = [CheckProblem(register.file, "register format", f"missing column {c}")
+              for c in register.columns if same_name(c) not in header]
+  def column(*names: str) -> int | None:
+    return next((n for n, h in enumerate(header) if h in names), None)
+  document, clause = column("document", "doc", "documentrevision", "standard"), column("clause", "section", "paragraph")
+  def cell(row: list[Any], n: int | None) -> str:
+    return "" if n is None or n >= len(row) or row[n] is None else str(row[n]).strip()
+  for number, row in enumerate(rows[1:], 2):
+    if document is not None and not cell(row, document):
+      problems.append(CheckProblem(register.file, "register format", f"row {number} has no document"))
+    text = cell(row, clause)
+    if clause is not None and (not text or RANGE.search(text) or LIST.search(text)):
+      problems.append(CheckProblem(register.file, "register format", f"row {number}: clause {text!r} is not one clause"))
+  return problems[:20]
+
+
+def coverage_notes(memory: Memory) -> list[CheckProblem]:
+  """What may be applied but not registered: results naming no requirement, and governing documents with none."""
+  notes = []
+  # 1. Calculations and decisions that name no requirement they apply.
+  bare = [r[0] for r in memory.conn.execute(
+      "SELECT id FROM records WHERE kind IN ('calculation', 'decision') AND current = 1 "
+      "AND COALESCE(json_array_length(json_extract(fields, '$.requirements')), 0) = 0 ORDER BY row")]
+  if bare:
+    notes.append(CheckProblem("memory", "applies no requirement", f"{len(bare)} calculations or decisions name no "
+                              f"requirement id they apply: {', '.join(bare[:10])}", blocking=False))
+
+  # 2. Governing documents with no requirement recorded from them.
+  quiet = [r[0] for r in memory.conn.execute(
+      "SELECT path FROM documents d WHERE status IN ('governing', 'current') AND NOT EXISTS (SELECT 1 FROM records r "
+      "WHERE r.kind = 'requirement' AND r.current = 1 AND (r.source_document = d.path OR d.path LIKE '%/' || "
+      "r.source_document)) ORDER BY path")]
+  if quiet:
+    notes.append(CheckProblem("memory", "governing document without requirements", f"{len(quiet)} governing documents "
+                              f"have no requirement recorded from them: {', '.join(quiet[:10])}", blocking=False))
+  return notes
+
+
 def is_percent_name(name: object) -> bool:
   text = str(name or "").strip().lower()
   return text.endswith("_pct") or text.endswith(" pct") or "percent" in text
@@ -240,7 +305,7 @@ def missing_records(spec: DeliverableSpec, memory: Memory) -> list[CheckProblem]
   problems = []
   if REGISTER in wanted and count("requirement") == 0:
     problems.append(CheckProblem("memory", "register not recorded", "the task asks for a register, and no requirement "
-                                 "is recorded: record them (record kind=requirement) and build the register from them"))
+                                 "is recorded: record them (record kind=requirement); code writes the register from them"))
   if FINDINGS in wanted and count("finding") == 0:
     problems.append(CheckProblem("memory", "findings not recorded", "the task asks for findings, and no finding is "
                                  "recorded: record them (record kind=finding) and build the list from them"))

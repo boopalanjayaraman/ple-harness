@@ -109,8 +109,8 @@ class ToolLayerTest(unittest.TestCase):
     hits = task.call("search", words="4.3").preview
     self.assertIn("page-3", hits)
     self.assertIn("spec.pdf p3", task.call("get", id="page-3").preview)
-    task.call("record", kind="requirement", fields={"rule": "limit", "quote": "limit 30 kV",
-                                                     "source": {"document": "spec.pdf", "page": "3"}})
+    task.call("record", kind="requirement", fields={"rule": "limit", "quote": "limit 30 kV", "value": "30", "unit": "kV",
+                                                     "source": {"document": "spec.pdf", "page": "3", "clause": "4.3"}})
     self.assertIn("req-1", task.call("list", kind="requirement").preview)
     self.assertIn("req-1", task.call("query", sql="SELECT id FROM requirements").preview)
     self.assertEqual(task.call("query", sql="DROP TABLE pages").status, "error")
@@ -208,9 +208,24 @@ class ToolLayerTest(unittest.TestCase):
   def test_a_clause_beside_the_source_is_moved_into_it(self):
     task = Task()
     ok = task.call("record", kind="requirement", fields={"rule": "limit", "quote": "limit 30 kV", "clause": "4.3",
+                                                         "value": "30", "unit": "kV",
                                                          "source": {"document": "spec.pdf", "page": "p3"}})
     self.assertEqual(ok.preview, "recorded req-1")
     self.assertEqual(task.memory.query("SELECT clause FROM requirements", 1).rows, [["4.3"]])
+
+  def test_a_requirement_needs_one_clause_and_the_number_its_clause_states(self):
+    task = Task()
+    base = {"rule": "limit", "quote": "limit 30 kV", "source": {"document": "spec.pdf", "page": "p3"}}
+    def record(**changes):
+      fields = {**base, **changes, "source": {**base["source"], **changes.get("source", {})}}
+      return task.call("record", kind="requirement", fields=fields).preview
+    self.assertIn("needs its clause", record(value="30"))
+    self.assertIn("never a range or a list", record(value="30", source={"clause": "4.7-4.14"}))
+    self.assertIn("never a range or a list", record(value="30", source={"clause": "4.2, 4.3"}))
+    self.assertIn("states a number: give it as value", record(source={"clause": "4.3"}))
+    self.assertEqual(record(value="30", unit="kV", applies_to=["W01", "W02"], source={"clause": "3-4.3"}),
+                     "recorded req-1")
+    self.assertEqual(task.memory.query("SELECT work_item FROM requirements", 1).rows, [["W01, W02"]])
 
   def test_errors_are_not_plan_items(self):
     task = Task()

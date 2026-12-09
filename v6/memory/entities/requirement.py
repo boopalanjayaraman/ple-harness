@@ -30,3 +30,4 @@ class Requirement:
   unit: str = ""
   condition: str = ""             # when it applies
   status: str = "open"            # open, applied, met, failed, superseded
+  document: str = ""              # the document as the register names it: number or title, with its revision

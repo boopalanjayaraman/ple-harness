@@ -292,7 +292,7 @@ class LoopTest(unittest.TestCase):
     task = Task()
     task.env["V6_RESERVE_SHARE"] = "0.97"     # the first pass of work stops at once: every item stays pending
     _, contents = task.run(task.good_plan() + [answer("review", "no problems")])
-    self.assertEqual(contents.end.outcome, "work budget used")
+    self.assertEqual(contents.end.outcome, "work left after review")
     self.assertEqual([c.role for c in contents.calls], ["plan", "plan", "review"])
 
   def test_a_task_one_folder_down_gets_its_output_there(self):
@@ -315,6 +315,25 @@ class LoopTest(unittest.TestCase):
     self.assertFalse(os.path.exists(os.path.join(task.root, "output", "report.md")))
     self.assertEqual(task.memory().deliverables()[0].name, os.path.join(inner, "output", "report.md"))
     self.assertEqual(contents.end.outcome, "finished")
+
+  def test_the_register_is_written_by_code_when_a_requirement_is_recorded(self):
+    task = Task()
+    columns = ["req_id", "document", "clause", "requirement", "value", "applies_to"]
+    register = os.path.join(task.root, "output", "register.xlsx")
+    script = [call("plan", ("record", {"kind": "deliverable", "fields": {
+                  "name": "output/register.xlsx", "format": "xlsx",
+                  "expected": {"register": {"sheet": "Register", "columns": columns}}}})), answer("plan"),
+              call("work", ("record", {"kind": "requirement", "fields": {
+                  "rule": "write the report", "quote": "Write output/report.md", "document": "Brief",
+                  "source": {"document": "brief.md", "page": "p1", "clause": "1"}}}),
+                   ("record", {"kind": "precedence_none", "fields": {"reason": "one brief"}}),
+                   ("plan", {"action": "update", "id": "plan-1", "fields": {"status": "done"}}))]
+    session = LocalSession("Write output/report.md with a Summary section.", task.root, 6 * 3600)
+    task.run(script, session)
+    rows = list(openpyxl.load_workbook(register)["Register"].iter_rows(values_only=True))
+    self.assertEqual(rows, [tuple(columns), ("req-1", "Brief", "1", "write the report", None, None)])
+    self.assertTrue(any(log.startswith("register: 1 rows written") for log in session.logs))
+    self.assertTrue(any(log.startswith("hand-in register: 1 rows") for log in session.logs))
 
   def test_the_first_plan_item_is_settling_precedence(self):
     task = Task()
