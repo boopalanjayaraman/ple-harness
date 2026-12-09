@@ -22,7 +22,7 @@ from v6.memory.entities import DocTable, Document, Page, Requirement, Source
 from v6.memory.memory import Memory
 
 PAGE = ("3.5 General. Work shall follow the plans.\n"
-        "3.6 Markups. JOOH 9.5 percent of direct cost. Bond on 1,200 USD.\n"
+        "3.6 Markups. Overhead 9.5 percent of direct cost. Bond on 1,200 USD.\n"
         "3.7 Dates. Prices as of 2026-10-01 00:00:00 apply.")
 
 
@@ -54,7 +54,7 @@ class SourceTextTest(unittest.TestCase):
 
   def test_the_original_words_are_stored_despite_formatting(self):
     task = Task()
-    for quote, original in (("jooh 9.5% of direct cost", "JOOH 9.5 percent of direct cost"),
+    for quote, original in (("overhead 9.5% of direct cost", "Overhead 9.5 percent of direct cost"),
                             ("Bond on 1200 USD", "Bond on 1,200 USD"),
                             ("prices as of 2026-10-01 apply", "Prices as of 2026-10-01 00:00:00 apply")):
       result = task.record(quote=quote)
@@ -63,17 +63,28 @@ class SourceTextTest(unittest.TestCase):
 
   def test_a_close_paraphrase_keeps_the_original_and_a_wrong_one_shows_the_closest_passages(self):
     task = Task()
-    close = task.record(quote="JOOH 9.5 percent of the direct cost")
-    self.assertEqual(task.stored(close), "JOOH 9.5 percent of direct cost")
+    close = task.record(quote="Overhead 9.5 percent of the direct cost")
+    self.assertEqual(task.stored(close), "Overhead 9.5 percent of direct cost")
     wrong = task.record(quote="Electrician 52.10 USD per hour")          # it is on page 3, not 2
     self.assertFalse(wrong.accepted)
     self.assertIn("the closest passages are", wrong.reason)
     self.assertIn("(p3, a better match than the cited page)", wrong.reason)
 
+  def test_a_close_match_that_changes_a_number_is_refused(self):
+    task = Task()
+    # 5 of 6 words match (83 %), but the number differs: refused, with the closest passages (D-36).
+    changed = task.record(quote="Overhead 8.5 percent of direct cost")
+    self.assertFalse(changed.accepted)
+    self.assertIn("the quote's number 8.5 is not in the closest passage", changed.reason)
+    self.assertIn('the closest passages are: "Overhead 9.5 percent of direct cost" (p2)', changed.reason)
+    # The same number written differently still counts as the same number.
+    same = task.record(quote="Bond on the 1200 USD")
+    self.assertEqual(task.stored(same), "Bond on 1,200 USD")
+
   def test_with_no_quote_the_clause_text_is_taken(self):
     task = Task()
     result = task.record(quote="", clause="3.6")
-    self.assertEqual(task.stored(result), "3.6 Markups. JOOH 9.5 percent of direct cost. Bond on 1,200 USD.")
+    self.assertEqual(task.stored(result), "3.6 Markups. Overhead 9.5 percent of direct cost. Bond on 1,200 USD.")
     self.assertIn("give a quote, or a cell or row", task.record(quote="", clause="9.9").reason)
 
   def test_a_workbook_cell_or_row_can_be_cited(self):

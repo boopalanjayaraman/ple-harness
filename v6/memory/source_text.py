@@ -23,7 +23,7 @@ How the passage is found, on the cited page of the cited document:
   2. A quote: the same words on the page, ignoring spacing, case, punctuation and number formats (9.5 % and 9.5
      percent; 1,200 and 1200; 8.50 and 8.5; a date with or without 00:00:00): the matching passage is stored.
   3. Not found exactly: the closest passage of the same length; stored when it is close enough (CLOSE_ENOUGH of its
-     words in order). Otherwise the record is refused, showing the closest passages on that page, and on another page
+     words in order) and holds every number in the quote (D-36). Otherwise the record is refused, showing the closest passages on that page, and on another page
      of the document where one matches better.
   4. No quote: the clause's own text on the page, from the clause number to the next clause number.
 """
@@ -107,19 +107,30 @@ def quote_text(quote: str, cited: tuple[str, str], pages: list[tuple[str, str]])
     if words[start:start + len(wanted)] == wanted:
       return cited[1][found[start][1]:found[start + len(wanted) - 1][2]], ""
 
-  # 2. The closest passage of the same length: kept when close enough.
+  # 2. The closest passage of the same length: kept when close enough and every number in the quote is in it.
+  # Decision (D-36): a one-word difference in a number still passes 80 % ("8 percent of direct cost" against
+  # "9 percent of direct cost" is 83 %), so a close match must not change a number.
   best = closest(wanted, cited)
-  if best and best[0] >= CLOSE_ENOUGH:
+  missing = missing_numbers(wanted, best[1]) if best else []
+  if best and best[0] >= CLOSE_ENOUGH and not missing:
     return best[1], ""
 
   # 3. Refused, with the closest passages here, and on another page if one matches better.
+  why = (f"the quote's number {', '.join(missing)} is not in the closest passage; "
+         if best and best[0] >= CLOSE_ENOUGH else "")
   shown = [f'"{p}" ({cited[0]})' for _, p in closest_list(wanted, cited)[:SHOWN]]
   elsewhere = [found + (p[0],) for p in pages if p[0] != cited[0] for found in [closest(wanted, p)] if found]
   better = max((e for e in elsewhere if e[0] > (best[0] if best else 0)), default=None, key=lambda e: e[0])
   if better:
     shown.append(f'"{better[1]}" ({better[2]}, a better match than the cited page)')
-  return "", (f"quote not found on {cited[0]}; the closest passages are: " + "; ".join(shown) +
+  return "", (f"quote not found on {cited[0]}; {why}the closest passages are: " + "; ".join(shown) +
               ". Record it again with the right words (or the right page)")
+
+
+def missing_numbers(wanted: list[str], passage: str) -> list[str]:
+  """The quote's numbers (normalised, as tokens gives them) that are not in the passage."""
+  there = {t[0] for t in tokens(passage)}
+  return [w for w in dict.fromkeys(wanted) if w[0].isdigit() and w not in there]
 
 
 def closest_list(wanted: list[str], page: tuple[str, str]) -> list[tuple[float, str]]:
