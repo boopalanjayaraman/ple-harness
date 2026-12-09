@@ -36,3 +36,5 @@ class Requirement:
   source_text: str = ""           # the original words at the source, stored by code (never the model's wording)
   limits: dict[str, Any] = field(default_factory=dict)   # the range a value must fall in: parameter, min, max, unit,
                                                          # min_included, max_included, condition (PRD-10)
+  flag: str = ""                  # set by code: "number differs from page" when a number in the quote isn't in
+                                  # source_text; the model and the review check it (D-36)

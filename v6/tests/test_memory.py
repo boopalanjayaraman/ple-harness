@@ -58,13 +58,17 @@ class MemoryTest(unittest.TestCase):
     again = Memory.open(folder)
     self.assertEqual(again.get("req-1").fields["value"], "0.008")
 
-  def test_a_quote_not_at_its_page_is_rejected_with_the_reason(self):
+  def test_a_quote_found_nowhere_in_its_document_is_rejected_with_the_reason(self):
     memory, _ = memory_with_documents()
     ok = memory.add_record(requirement("shall not   exceed 0.008 lb/cmil of conductor area"))   # spacing ignored
     self.assertTrue(ok.accepted)
+    # On another page of the document: kept from the page it is on (D-36).
     wrong_page = memory.add_record(requirement("shall not exceed 0.008 lb/cmil", page="32"))
-    self.assertFalse(wrong_page.accepted)
-    self.assertIn("quote not found", wrong_page.reason)
+    self.assertTrue(wrong_page.accepted, wrong_page.reason)
+    self.assertIn("not on the cited page", wrong_page.notes[0])
+    nowhere = memory.add_record(requirement("bury the ducts under a meadow of wildflowers"))
+    self.assertFalse(nowhere.accepted)
+    self.assertIn("quote not found", nowhere.reason)
     no_doc = memory.add_record(Fact(name="x", value="1", source=Source("missing.pdf", "1"), quote="anything"))
     self.assertIn("document not found", no_doc.reason)
 

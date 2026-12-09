@@ -44,7 +44,7 @@ from .entities import (ActionEntry, AppAction, Calculation, Decision, Deliverabl
                        WorkItem)
 from .requirement_rules import requirement_problems
 from .limits import limits_problems
-from .source_text import find_source_text
+from .source_text import NUMBER_DIFFERS, find_source_text
 from .plan import LIST_FIELDS, as_list, item_from_row, next_plan_item, next_ready, plan_order
 from .source_check import check_quote, find_document
 
@@ -149,7 +149,7 @@ class Memory:
     rejection with the reason or the warning to confirm."""
     # 1. Checked: its sources, then precedence.
     kind = KIND_OF[type(record)]
-    reason = self._source_problem(record)
+    reason, source_notes = self._source_check(record)
     if reason:
       return RecordResult(accepted=False, reason=reason)
     warning = "" if confirmed else self._precedence_warning(record)
@@ -162,7 +162,8 @@ class Memory:
     count = self.conn.execute("SELECT COUNT(DISTINCT id) FROM records WHERE kind = ?", (kind,)).fetchone()[0]
     record_id = f"{prefix}-{count + 1}"
     self._insert_version(record_id, kind, 1, record)
-    return RecordResult(accepted=True, record_id=record_id, notes=self._after_record(record_id, record))
+    return RecordResult(accepted=True, record_id=record_id,
+                        notes=source_notes + self._after_record(record_id, record))
 
   def update_record(self, record_id: str, changes: dict, confirmed: bool = False) -> RecordResult:
     """A new version with the changed fields, source-checked again; the old version is kept as history."""
@@ -177,7 +178,7 @@ class Memory:
       return RecordResult(accepted=False, reason=f"bad fields for a {row['kind']}: {exc}")
 
     # 2. Checked, then stored as the next version, then what follows from it.
-    reason = self._source_problem(record)
+    reason, source_notes = self._source_check(record)
     if reason:
       return RecordResult(accepted=False, reason=reason)
     warning = "" if confirmed else self._precedence_warning(record)
@@ -185,17 +186,45 @@ class Memory:
       return RecordResult(accepted=False, warning=warning,
                           reason=f"{warning}; record it again with confirm = true to keep it")
     self._insert_version(record_id, row["kind"], row["version"] + 1, record)
-    return RecordResult(accepted=True, record_id=record_id, notes=self._after_record(record_id, record))
+    return RecordResult(accepted=True, record_id=record_id,
+                        notes=source_notes + self._after_record(record_id, record))
+
+  def _source_check(self, record: AnyRecord) -> tuple[str, list[str]]:
+    """("", notes for the model) when the record's sources hold; else (the reason, [])."""
+    if isinstance(record, Requirement):
+      return self._requirement_source(record)
+    return self._source_problem(record), []
+
+  def _requirement_source(self, requirement: Requirement) -> tuple[str, list[str]]:
+    """One clause, then the original words found at the source and stored by code (PRD-11, D-34), then its limits.
+    Decision (D-36): a close match is kept; a number in the quote that isn't in the page's words flags the record
+    for the model and the review instead of refusing it."""
+    # 1. One clause; then the page's words, or the refusal when nothing in the document matches.
+    problem = requirement_problems(requirement)
+    if problem:
+      return problem, []
+    match = find_source_text(self.conn, requirement)
+    if match.problem:
+      return match.problem, []
+    requirement.source_text = match.text
+
+    # 2. Found on another page of the document: the source points at the page the words are on.
+    notes = []
+    if match.page:
+      notes.append(f"the quote is on {match.page}, not on the cited page {requirement.source.page}; the source page "
+                   f"is set to {match.page}")
+      requirement.source.page = match.page
+
+    # 3. A quote number not in the page's words: kept, flagged, and the model told to check it.
+    requirement.flag = NUMBER_DIFFERS if match.numbers else ""
+    if match.numbers:
+      notes.append(f"{NUMBER_DIFFERS}: the quote's {', '.join(match.numbers)} is not in the page's words "
+                   f"\"{match.text}\" (kept as source_text). Check the number against the page, and update the "
+                   "record if it is wrong")
+    return limits_problems(requirement.limits, requirement.source_text), notes
 
   def _source_problem(self, record: AnyRecord) -> str:
     """"" when the record's quotes are at their sources (or it needs none); else the reason."""
-    if isinstance(record, Requirement):
-      # One clause, then the original words found on the cited page and stored by code (PRD-11, D-34).
-      problem = requirement_problems(record)
-      if problem:
-        return problem
-      record.source_text, problem = find_source_text(self.conn, record)
-      return problem or limits_problems(record.limits, record.source_text)
     if isinstance(record, Fact):
       return check_quote(self.conn, record.source.document, record.source.page, record.quote)
     if isinstance(record, Finding):

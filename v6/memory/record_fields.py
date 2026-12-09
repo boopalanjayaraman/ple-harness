@@ -23,18 +23,19 @@ RECORD_FIELDS = """Record fields (record kind=..., fields={...}). A source is {"
 the location as search and read show it ("p12", "sheet Rates"; a number alone is the document's n-th page),
 "clause": section, table or row, and in a table optionally "cell": "B7" or "row 7" (a workbook's page is "sheet
 Rates"; a table from a PDF page is "p12 table 2", as search and get show it)}. For a requirement, the
-quote is your best quote: code finds the matching words on the cited page and stores them as source_text (a cited
-cell or row, or with no quote the clause's own text, is taken instead); if nothing on the page matches, the reply
-shows the closest passages. For other kinds the quote must be text found at that source. Give "id" only to update a record
-that already exists (the id record gave back); a new record never has an id.
+quote is your best quote: code finds the matching words on the cited page, or elsewhere in the document, and stores
+them as source_text beside your quote (a cited cell or row, or with no quote the clause's own text, is taken instead).
+A quote number that isn't in those words is flagged "number differs from page": check it. If nothing in the document
+matches, the reply shows the closest passages. For other kinds the quote must be text found at that source. Give
+"id" only to update a record that already exists (the id record gave back); a new record never has an id.
 - requirement: rule (your own wording), source (with one clause: a section, table or figure number, never a range),
   quote, document (the document as a register names it: number or title with its revision); value and unit (the
   governing number whenever the clause states one); cites (the clauses it cites as its basis, each {"document": ...,
   "clause": ...}; from a document that isn't governing, include the clause that adopts it); limits for a range
   ({"parameter": ..., "min": ..., "max": ..., "unit": ..., "min_included": true, "max_included": true, "condition":
-  ...}; each number must appear in the source text); source_text is stored by code; optional work_item or
-  applies_to (the work items it binds, comma-separated, e.g.
-  "W01, W02"; "" = every work item), hard (true/false, default true), condition, status (open, applied, met,
+  ...}; each number must appear in the source text); source_text and flag ("number differs from page") are set by
+  code; optional work_item or applies_to (the work items it binds, comma-separated, e.g. "W01, W02"; "" = every
+  work item), hard (true/false, default true), condition, status (open, applied, met,
   failed, superseded).
   e.g. {"rule": "Minimum cover over ducts under roads", "value": "36", "unit": "in", "work_item": "W01",
   "source": {"document": "criteria/Standard_Rev3.pdf", "page": "p14", "clause": "3.2.1"}, "quote": "not less than

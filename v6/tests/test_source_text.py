@@ -18,6 +18,9 @@ import os
 import tempfile
 import unittest
 
+from v6.deliverables.check import flagged_notes
+from v6.deliverables.entities import CheckProblem, CheckReport
+from v6.loop.briefs import review_brief
 from v6.memory.entities import DocTable, Document, Page, Requirement, Source
 from v6.memory.memory import Memory
 
@@ -46,8 +49,11 @@ class Task:
                                               source=Source(document=document, page=page, clause=clause, cell=cell)))
 
   def stored(self, result):
-    return self.memory.query(f"SELECT json_extract(fields, '$.source_text') FROM records WHERE id = '{result.record_id}'",
-                             1).rows[0][0]
+    return self.field(result, "source_text")
+
+  def field(self, result, name):
+    return self.memory.query(f"SELECT json_extract(fields, '$.{name}') FROM records WHERE id = '{result.record_id}' "
+                             "AND current = 1", 1).rows[0][0]
 
 
 class SourceTextTest(unittest.TestCase):
@@ -61,25 +67,56 @@ class SourceTextTest(unittest.TestCase):
       self.assertTrue(result.accepted, result.reason)
       self.assertEqual(task.stored(result), original)
 
-  def test_a_close_paraphrase_keeps_the_original_and_a_wrong_one_shows_the_closest_passages(self):
+  def test_a_close_paraphrase_keeps_the_page_words_beside_the_quote(self):
     task = Task()
     close = task.record(quote="Overhead 9.5 percent of the direct cost")
     self.assertEqual(task.stored(close), "Overhead 9.5 percent of direct cost")
-    wrong = task.record(quote="Electrician 52.10 USD per hour")          # it is on page 3, not 2
+    self.assertEqual(task.field(close, "quote"), "Overhead 9.5 percent of the direct cost")
+    self.assertEqual(task.field(close, "flag"), "")
+    self.assertEqual(close.notes, [])
+
+  def test_a_quote_on_another_page_of_the_document_is_kept_from_that_page(self):
+    task = Task()
+    moved = task.record(quote="Electrician 52.10 USD per hour")          # it is on page 3, not 2
+    self.assertTrue(moved.accepted, moved.reason)
+    self.assertEqual(task.stored(moved), "Electrician 52.10 USD per hour")
+    self.assertEqual(task.field(moved, "source.page"), "p3")
+    self.assertIn("the quote is on p3, not on the cited page p2", moved.notes[0])
+
+  def test_refused_only_when_nothing_in_the_document_matches(self):
+    task = Task()
+    wrong = task.record(quote="Electrician 99 EUR per day")
     self.assertFalse(wrong.accepted)
-    self.assertIn("the closest passages are", wrong.reason)
+    self.assertIn("quote not found on p2 or elsewhere in the document; the closest passages are", wrong.reason)
     self.assertIn("(p3, a better match than the cited page)", wrong.reason)
 
-  def test_a_close_match_that_changes_a_number_is_refused(self):
+  def test_a_close_match_that_changes_a_number_is_kept_and_flagged(self):
     task = Task()
-    # 5 of 6 words match (83 %), but the number differs: refused, with the closest passages (D-36).
+    # 5 of 6 words match (83 %), but the number differs: kept with the page's words, flagged, the model told (D-36).
     changed = task.record(quote="Overhead 8.5 percent of direct cost")
-    self.assertFalse(changed.accepted)
-    self.assertIn("the quote's number 8.5 is not in the closest passage", changed.reason)
-    self.assertIn('the closest passages are: "Overhead 9.5 percent of direct cost" (p2)', changed.reason)
-    # The same number written differently still counts as the same number.
+    self.assertTrue(changed.accepted, changed.reason)
+    self.assertEqual(task.stored(changed), "Overhead 9.5 percent of direct cost")
+    self.assertEqual(task.field(changed, "flag"), "number differs from page")
+    self.assertIn("number differs from page: the quote's 8.5 is not in the page's words", changed.notes[0])
+    # The check lists it for the review, without stopping hand-in.
+    notes = flagged_notes(task.memory)
+    self.assertEqual(len(notes), 1)
+    self.assertFalse(notes[0].blocking)
+    self.assertIn(f'{changed.record_id} (quote "Overhead 8.5 percent', notes[0].detail)
+    # Corrected from the page, the flag goes.
+    fixed = task.memory.update_record(changed.record_id, {"quote": "Overhead 9.5 percent of direct cost"})
+    self.assertEqual(task.field(fixed, "flag"), "")
+    self.assertEqual(flagged_notes(task.memory), [])
+    # The review sees the flag even when the check passes; other notes still don't show then.
+    flagged = task.record(quote="Overhead 8.5 percent of direct cost")
+    other = CheckProblem("memory", "requirement adopted by nothing", "req-9", blocking=False)
+    brief = review_brief(task.memory, [], "", CheckReport(problems=flagged_notes(task.memory) + [other]), "", 0)
+    self.assertIn(f"number differs from page: 1 requirements have a number", brief)
+    self.assertNotIn("adopted by nothing", brief)
+    # The same number written differently is the same number: not flagged.
     same = task.record(quote="Bond on the 1200 USD")
     self.assertEqual(task.stored(same), "Bond on 1,200 USD")
+    self.assertEqual(task.field(same, "flag"), "")
 
   def test_with_no_quote_the_clause_text_is_taken(self):
     task = Task()

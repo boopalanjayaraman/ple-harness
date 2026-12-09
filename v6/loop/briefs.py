@@ -32,6 +32,7 @@ import json
 from ..deliverables.entities import CheckReport
 from ..memory.entities import PlanItem
 from ..memory.memory import Memory
+from ..memory.source_text import NUMBER_DIFFERS
 from .entities import PlanCheckReport
 
 CHARS_PER_TOKEN = 4
@@ -171,7 +172,10 @@ def review_brief(memory: Memory, parts: list[str], spec_text: str, report: Check
                  round_number: int) -> str:
   """What the review checks against: the spec, the check report, the plan, the hard requirements, the outputs."""
   # 1. The check report and the plan items with their criteria.
-  check = "no problems" if report.ok else "\n".join(f"- {p.output}: {p.kind}: {p.detail}" for p in report.problems)
+  # Decision (D-36): records flagged "number differs from page" reach the review even when the check passes, so it
+  # can check each against its page; the other notes still show only with a failing check, as before.
+  shown = report.problems if not report.ok else [p for p in report.problems if p.kind == NUMBER_DIFFERS]
+  check = "\n".join(f"- {p.output}: {p.kind}: {p.detail}" for p in shown) or "no problems"
   plan = [f"- {i.item_id} [{i.kind}, {i.status}] {i.text[:120]} | serves: {', '.join(map(str, i.serves))} | "
           f"criteria: {'; '.join(map(str, i.criteria))[:300]}" for i in memory.plan_items() if i.kind in ("work", "fix")]
 

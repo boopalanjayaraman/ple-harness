@@ -39,10 +39,12 @@ from .requirement import Requirement
 from .search_hit import SearchHit
 from .search_query import SearchQuery
 from .source import Source
+from .source_match import SourceMatch
 from .view_files import ViewFiles
 from .work_item import WorkItem
 
 __all__ = ["ActionEntry", "AppAction", "Calculation", "Decision", "DeliverableEntry", "DocTable", "Document",
            "ErrorEntry", "Fact", "Finding", "GeometryItem", "ImageEntry", "Page", "PlanChange", "PlanItem", "Precedence", "PrecedenceNone",
            "QueryResult", "RecordResult", "RecordView", "Reference", "Requirement", "SearchHit", "SearchQuery", "Source",
+           "SourceMatch",
            "ViewFiles", "WorkItem"]

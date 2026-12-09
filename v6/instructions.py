@@ -108,7 +108,9 @@ their criteria and the hard requirements.
 3. For each problem, add a fix item (plan action=add) with its text, what it serves, steps and criteria.
 4. Check each register row against its source: where the clause states a governing number, the row must give it
    with its unit; add a fix item for each row that doesn't.
-5. When you have checked everything, answer with one short line and no tool call (or call finish)."""
+5. Check every requirement the check lists as "number differs from page": read its page, and where the record's
+   value, limits or rule use a number the page doesn't give, add a fix item to correct the record from the page.
+6. When you have checked everything, answer with one short line and no tool call (or call finish)."""
 
 TEXTS = {"plan": PLAN, "work": WORK, "review": REVIEW}
 

@@ -29,6 +29,8 @@ Decisions:
     the records, so an empty memory means an empty or made-up register.
   - Adoption (PRD-11 item 17, D-42): requirements from a document not marked governing that name no adopting clause
     in cites are listed as a note.
+  - Numbers (D-36): requirements flagged "number differs from page" (a number in the quote that isn't in the
+    page's words) are listed as a note, with the quote and the page's words, for the review to check.
   - Citations (PRD-11 items 13, 14): using the reference records, cited clauses with no record of their own (with
     the file to record them from), and cited names not resolved yet, are listed as notes.
   - The register, when the spec names one: its file and sheet are there with the spec's columns, and every row has
@@ -58,6 +60,7 @@ from typing import Any
 from ..memory.entities import DeliverableEntry
 from ..memory.memory import Memory
 from ..memory.requirement_rules import LIST, RANGE
+from ..memory.source_text import NUMBER_DIFFERS
 from .entities import CheckProblem, CheckReport, DeliverableSpec, OutputSpec, RegisterSpec, SheetSpec
 
 
@@ -80,6 +83,7 @@ async def check(spec: DeliverableSpec, session: Any, memory: Memory) -> CheckRep
     report.problems += coverage_notes(memory)
   report.problems += cited_notes(memory)
   report.problems += adoption_notes(memory)
+  report.problems += flagged_notes(memory)
   by_name = {posixpath.basename(o.name): o for o in spec.outputs}
   for output in spec.outputs:
     if output.format in ("app", "final message"):
@@ -280,6 +284,21 @@ def cited_notes(memory: Memory) -> list[CheckProblem]:
                               f"resolved to task files yet (code resolves them after the next call): "
                               f"{', '.join(sorted(set(unresolved))[:15])}", blocking=False))
   return notes
+
+
+def flagged_notes(memory: Memory) -> list[CheckProblem]:
+  """Requirements kept with the flag "number differs from page" (D-36): a number in the model's quote isn't in the
+  page's words stored as source_text. The model and the review check each against its page."""
+  flagged = memory.conn.execute(
+      "SELECT id, json_extract(fields, '$.quote'), json_extract(fields, '$.source_text') FROM records "
+      "WHERE kind = 'requirement' AND current = 1 AND json_extract(fields, '$.flag') = ? ORDER BY row",
+      (NUMBER_DIFFERS,)).fetchall()
+  if not flagged:
+    return []
+  shown = "; ".join(f'{i} (quote "{q[:80]}"; page "{s[:80]}")' for i, q, s in flagged[:10])
+  return [CheckProblem("memory", NUMBER_DIFFERS, f"{len(flagged)} requirements have a number in their quote that "
+                       f"isn't in the page's words; check each against its page and correct the record where it is "
+                       f"wrong: {shown}", blocking=False)]
 
 
 def adoption_notes(memory: Memory) -> list[CheckProblem]:
