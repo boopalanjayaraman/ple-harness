@@ -23,7 +23,10 @@ The plan passes when:
   4. every input an item needs is produced by an earlier item (earlier in the queue's order, or one it depends on)
      or exists already (a task file, a record id, a kind of record already recorded, the task instruction);
   5. requirements are recorded before design: some item records requirements, and every item serving a work item
-     comes after an item that records requirements for that work item or for the whole task.
+     comes after an item that records requirements for that work item or for the whole task;
+  6. a register in the deliverable (a part whose name says "register") is built from the records: an item serving it
+     takes the recorded requirements as an input (on Dec 8 the only item serving the register recorded requirements
+     but never wrote the sheet, and the graded register held 1 row).
 
 Decisions:
   - Names are matched loosely (case and spacing ignored; a part matches its full name "file/sheet" or the sheet or
@@ -123,7 +126,19 @@ def check_plan(memory: Memory, spec: DeliverableSpec) -> PlanCheckReport:
   # 4. Every input produced earlier or there already; 5. requirements before design.
   report.problems += unproduced_inputs(memory, work)
   report.problems += design_before_requirements(work, work_items)
+  report.problems += register_not_built(report.parts, work)
   return report
+
+
+def register_not_built(parts: list[str], work: list[PlanItem]) -> list[str]:
+  """Rule 6: each register part is served by an item whose inputs include the recorded requirements."""
+  problems = []
+  for part in [p for p in parts if "register" in p.lower()]:
+    builders = [i for i in work if serves_part(i, part) and any("requirement" in norm(n) for n in i.inputs)]
+    if not builders:
+      problems.append(f"no item builds {part} from the recorded requirements: add (or change) an item that serves it "
+                      "with requirements among its inputs, after the item that records them")
+  return problems
 
 
 def earlier_items(item: PlanItem, ordered: list[PlanItem]) -> list[PlanItem]:
@@ -182,5 +197,6 @@ def design_before_requirements(work: list[PlanItem], work_items: list[str]) -> l
       before = [e for e in earlier_items(item, work) if records_requirements(e)]
       if not any(serves_work_item(e, work_item) or not any(serves_work_item(e, w) for w in work_items)
                  for e in before):
-        problems.append(f"{item.item_id} works on {work_item} before any item records its requirements")
+        problems.append(f"{item.item_id} works on {work_item} before any item records its requirements (give the "
+                        f"item that records them a higher priority, or add it to {item.item_id}'s depends_on)")
   return problems

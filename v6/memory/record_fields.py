@@ -23,8 +23,9 @@ RECORD_FIELDS = """Record fields (record kind=..., fields={...}). A source is {"
 the location as search and read show it ("p12", "sheet Rates"; a number alone is the document's n-th page),
 "clause": section, table or row}. The quote must be text found at that source. Give "id" only to update a record
 that already exists (the id record gave back); a new record never has an id.
-- requirement: rule, source, quote; optional work_item ("" = the whole task), hard (true/false, default true),
-  value, unit, condition, status (open, applied, met, failed, superseded).
+- requirement: rule, source, quote; optional work_item (the work items it binds, comma-separated, e.g. "W01, W02";
+  "" = every work item), hard (true/false, default true), value, unit, condition, status (open, applied, met,
+  failed, superseded).
   e.g. {"rule": "Minimum cover over ducts under roads", "value": "36", "unit": "in", "work_item": "W01",
   "source": {"document": "criteria/Standard_Rev3.pdf", "page": "p14", "clause": "3.2.1"}, "quote": "not less than
   36 inches"}

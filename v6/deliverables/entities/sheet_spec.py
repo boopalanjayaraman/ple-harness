@@ -23,3 +23,5 @@ class SheetSpec:
   header: list[str] = field(default_factory=list)         # row 1, in order
   live_formula_columns: list[str] = field(default_factory=list)
   rows: list[list[str]] = field(default_factory=list)       # required rows: the values of the first columns
+  percent_formats: list[str] = field(default_factory=list)  # template columns formatted as percentages ("0.0%"),
+                                                            # where a fraction (0.095) is the right value

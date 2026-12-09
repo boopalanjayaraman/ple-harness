@@ -51,14 +51,18 @@ def spec_from_templates(templates: list[TemplateFile]) -> DeliverableSpec:
 
 
 def template_sheets(path: str) -> list[SheetSpec]:
-  """Each sheet's name and its header row (row 1, up to the last non-empty cell)."""
+  """Each sheet's name, its header row (row 1, up to the last non-empty cell), and the columns its first data row
+  formats as percentages."""
   import openpyxl  # pylint: disable=import-outside-toplevel
-  book = openpyxl.load_workbook(path, read_only=True)
+  book = openpyxl.load_workbook(path)
   sheets = []
   for sheet in book.worksheets:
-    first = next(sheet.iter_rows(min_row=1, max_row=1, values_only=True), ())
+    first = [c.value for c in sheet[1]]
     header = [str(c).strip() for c in first if c is not None and str(c).strip()]
-    sheets.append(SheetSpec(name=sheet.title, header=header))
+    second = list(sheet[2]) if sheet.max_row >= 2 else []
+    percent = [str(first[n]).strip() for n, cell in enumerate(second)
+               if n < len(first) and first[n] is not None and "%" in str(cell.number_format)]
+    sheets.append(SheetSpec(name=sheet.title, header=header, percent_formats=percent))
   return sheets
 
 

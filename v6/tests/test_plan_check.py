@@ -48,7 +48,8 @@ class Plan:
     self.add(text="size C01 and C02", serves=["C01", "C02", "study.xlsx/Items"], steps=["run size.py"],
              inputs=["requirements", "task/rates.xlsx"], outputs=["sizes"], criteria=["each size passes the rules"])
     self.add(text="build", serves=["Register", "report.md#Costs", "notes.txt", "final message"],
-             steps=["run build.py", "check"], inputs=["sizes"], outputs=["the workbook"], criteria=["check passes"])
+             steps=["run build.py", "check"], inputs=["sizes", "requirements"], outputs=["the workbook"],
+             criteria=["check passes"])
 
   def add(self, **fields):
     return self.memory.plan(PlanChange("add", fields=fields))
@@ -97,6 +98,17 @@ class PlanCheckTest(unittest.TestCase):
     self.assertIn("plan-3 needs 'requirements'", " ".join(plan.problems()))
     plan.memory.plan(PlanChange("update", "plan-3", {"depends_on": ["plan-2"]}))
     self.assertNotIn("plan-3 needs 'requirements'", " ".join(plan.problems()))
+
+  def test_a_register_must_be_built_from_the_recorded_requirements(self):
+    plan = Plan()
+    plan.memory.plan(PlanChange("update", "plan-4", {"inputs": ["sizes"]}))
+    self.assertIn("no item builds study.xlsx/Register from the recorded requirements", " ".join(plan.problems()))
+
+  def test_the_ordering_problem_says_how_to_fix_it(self):
+    plan = Plan()
+    plan.memory.plan(PlanChange("update", "plan-3", {"priority": 10, "inputs": ["task/rates.xlsx"]}))
+    self.assertIn("give the item that records them a higher priority, or add it to plan-3's depends_on",
+                  " ".join(plan.problems()))
 
   def test_design_before_requirements(self):
     plan = Plan()

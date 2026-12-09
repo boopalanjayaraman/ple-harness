@@ -205,6 +205,13 @@ class ToolLayerTest(unittest.TestCase):
     self.assertEqual(task_path(ctx, "job/templates/t.xlsx"), "/fs/job/templates/t.xlsx")   # as the file list shows it
     self.assertEqual(task_path(ctx, "/other/b.md"), "/other/b.md")
 
+  def test_a_clause_beside_the_source_is_moved_into_it(self):
+    task = Task()
+    ok = task.call("record", kind="requirement", fields={"rule": "limit", "quote": "limit 30 kV", "clause": "4.3",
+                                                         "source": {"document": "spec.pdf", "page": "p3"}})
+    self.assertEqual(ok.preview, "recorded req-1")
+    self.assertEqual(task.memory.query("SELECT clause FROM requirements", 1).rows, [["4.3"]])
+
   def test_errors_are_not_plan_items(self):
     task = Task()
     task.call("run", command="python3 missing.py")

@@ -27,6 +27,10 @@ Decisions:
   - Records behind the outputs: when a deliverable part is a register (its name says so), check fails while no
     requirement is recorded; when one is a findings list, while no finding is recorded. The build writes these from
     the records, so an empty memory means an empty or made-up register.
+  - Percentages as the spec names them: a field named *_pct (or "percent") holds a percentage (9.5 for 9.5 %). When
+    every such value in a sheet is below 1 (0.095, 0.045, ...), they were written as fractions, and check says so,
+    unless the template formats those cells as percentages (then a fraction is right). The template is read first;
+    the field names are the spec's (the Dec 8 run wrote every markup as a fraction).
   - A section counts as present only as a heading (a Markdown heading, a Word heading style, or a line that is just
     the section's name) with content under it before the next heading of the same or a higher level; a mention of
     the word elsewhere does not count. Heading wording varies, so the heading need only contain the name.
@@ -46,7 +50,7 @@ from typing import Any
 
 from ..memory.entities import DeliverableEntry
 from ..memory.memory import Memory
-from .entities import CheckProblem, CheckReport, DeliverableSpec, OutputSpec
+from .entities import CheckProblem, CheckReport, DeliverableSpec, OutputSpec, SheetSpec
 
 
 def same_name(name: str) -> str:
@@ -166,7 +170,12 @@ def check_workbook(output: OutputSpec, data: bytes) -> list[CheckProblem]:
                                        f"{sheet_spec.name}!{cell.coordinate} ({column}) holds a value, not a formula"))
           break
 
-    # 4. Required rows: each key's values in the sheet's first columns, in some data row.
+    # 4. Percentages written as fractions.
+    problem = fractions_for_percentages(output, sheet_spec, sheet, header)
+    if problem:
+      problems.append(problem)
+
+    # 5. Required rows: each key's values in the sheet's first columns, in some data row.
     present = {tuple(str(v).strip() if v is not None else "" for v in row[:width])
                for width in {len(k) for k in sheet_spec.rows}
                for row in sheet.iter_rows(min_row=2, values_only=True)}
@@ -175,6 +184,36 @@ def check_workbook(output: OutputSpec, data: bytes) -> list[CheckProblem]:
       problems.append(CheckProblem(output.name, "missing row", f"{sheet_spec.name}: {len(missing)} required rows "
                                    f"missing, e.g. {', '.join('/'.join(k) for k in missing[:5])}"))
   return problems
+
+
+def is_percent_name(name: object) -> bool:
+  text = str(name or "").strip().lower()
+  return text.endswith("_pct") or text.endswith(" pct") or "percent" in text
+
+
+def fractions_for_percentages(output: OutputSpec, sheet_spec: SheetSpec, sheet: Any,
+                              header: list[Any]) -> CheckProblem | None:
+  """A problem when every *_pct value in the sheet is a number below 1 (columns named *_pct, or rows keyed *_pct
+  in the first column with the value in the second), unless the template formats those cells as percentages."""
+  # 1. The values: by column name, and by row key (a parameter/value sheet).
+  allowed = {same_name(c) for c in sheet_spec.percent_formats}
+  found: list[tuple[str, float]] = []
+  rows = list(sheet.iter_rows(min_row=2, values_only=True))
+  for n, name in enumerate(header):
+    if is_percent_name(name) and same_name(name) not in allowed:
+      found += [(str(name), r[n]) for r in rows if n < len(r) and isinstance(r[n], (int, float))]
+  value_column = str(header[1]) if len(header) > 1 else ""
+  if same_name(value_column) not in allowed:
+    found += [(str(r[0]), r[1]) for r in rows if len(r) > 1 and is_percent_name(r[0]) and isinstance(r[1], (int, float))]
+
+  # 2. All below 1 (and not all zero): written as fractions.
+  values = [abs(v) for _, v in found if not isinstance(v, bool)]
+  if not values or max(values) >= 1 or max(values) == 0:
+    return None
+  name, value = found[0]
+  return CheckProblem(output.name, "percentage as a fraction",
+                      f"{sheet_spec.name}: every *_pct value is below 1 (e.g. {name} {value}); write a percentage "
+                      f"as the number of percent ({value * 100:g} for {value}), as the template and the field names show")
 
 
 def check_csv(output: OutputSpec, data: bytes) -> list[CheckProblem]:

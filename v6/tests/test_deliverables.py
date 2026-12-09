@@ -225,6 +225,32 @@ class DeliverablesTest(unittest.TestCase):
     with zipfile.ZipFile(zip_path) as z:
       self.assertEqual(z.read("report.md"), b"# the model's own report")
 
+  def test_percentages_written_as_fractions_are_reported_unless_the_template_formats_them(self):
+    def markups(path, values, percent_format=False):
+      book = openpyxl.Workbook()
+      sheet = book.active
+      sheet.title = "Markups"
+      sheet.append(["parameter", "value"])
+      for name, value in values:
+        sheet.append([name, value])
+      if percent_format:
+        sheet["B2"].number_format = "0.0%"
+      book.save(path)
+    task = Package()
+    template = os.path.join(task.root, "templates", "markups_TEMPLATE.xlsx")
+    markups(template, [])
+    out = os.path.join(task.output, "markups.xlsx")
+    task.memory.set_deliverable(DeliverableEntry(name=out, format="xlsx", expected={"template": template}))
+    markups(out, [("jooh_pct", 0.095), ("bond_rate_pct", 0.0085), ("escalation_factor", 1.031)])
+    self.assertIn("percentage as a fraction", kinds(task.run()[2]))
+    markups(out, [("jooh_pct", 9.5), ("bond_rate_pct", 0.85), ("escalation_factor", 1.031)])
+    self.assertNotIn("percentage as a fraction", kinds(task.run()[2]))
+    markups(template, [("jooh_pct", 0.1)], percent_format=True)      # the template shows fractions as percent
+    markups(out, [("jooh_pct", 0.095), ("bond_rate_pct", 0.0085)])
+    for name in os.listdir(os.path.join(task.workspace, "templates")):   # the template copy is read afresh
+      os.remove(os.path.join(task.workspace, "templates", name))
+    self.assertNotIn("percentage as a fraction", kinds(task.run()[2]))
+
   def test_check_fails_while_precedence_is_not_settled(self):
     task = Package()
     task.memory.conn.execute("UPDATE records SET current = 0 WHERE kind = 'precedence_none'")

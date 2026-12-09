@@ -571,6 +571,11 @@ def fts_terms(words: str) -> str:
 def record_from_fields(kind: str, fields: dict[str, Any]) -> AnyRecord:
   """A record entity from its stored fields (sources rebuilt as Source objects)."""
   fields = dict(fields)
+  # A clause given beside the source, not inside it (11 requirements were refused for it on Dec 8): moved into it.
+  cls = KINDS[kind][0]
+  if "clause" in fields and "clause" not in cls.__dataclass_fields__ and isinstance(fields.get("source"), dict):
+    clause = fields.pop("clause")
+    fields["source"] = {**fields["source"], "clause": fields["source"].get("clause") or clause}
   if isinstance(fields.get("source"), dict):
     fields["source"] = Source(**fields["source"])
   if "sources" in fields:
