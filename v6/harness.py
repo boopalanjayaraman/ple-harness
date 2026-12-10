@@ -60,6 +60,7 @@ Decisions:
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
 import os
@@ -172,6 +173,11 @@ class Run:
       await self._hand_in_best()
       await self._final_assembly()
       await self._hand_in()
+    except asyncio.CancelledError:
+      # A platform cancel stopped the task (the serve layer cancels solve a few seconds after the cancel frame):
+      # the end steps still run, then the cancel goes on.
+      self.outcome = "cancelled"
+      raise
     except Exception as exc:  # pylint: disable=broad-except
       self.outcome = f"error: {type(exc).__name__}: {str(exc)[:300]}"
       await self._note(f"v6 stopped by an error: {self.outcome}")
@@ -758,9 +764,10 @@ class Run:
     """The plan's last record, the run log's end, and the dev-run copies, whatever happened; each step on its own,
     so one failing (the task container gone) does not skip the others."""
     async def guarded(name: str, step: Any) -> None:
+      # A cancel arriving during the end steps (asyncio's CancelledError is not an Exception) doesn't skip the rest.
       try:
         await step()
-      except Exception as exc:  # pylint: disable=broad-except
+      except (Exception, asyncio.CancelledError) as exc:  # pylint: disable=broad-except
         await self._note(f"v6 end, {name}: {type(exc).__name__}: {exc}")
 
     async def views_and_memory() -> None:

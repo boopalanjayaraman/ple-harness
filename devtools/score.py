@@ -42,6 +42,8 @@ Decisions:
     comparison to them.
   - Each task's summary also holds a per-item report (devtools/item_report.py) from the grader's output files and the
     deliverable; table.md opens with the failed checks counted by cause, then the per-item table.
+  - A run end the harness had to send as a progress message (after a platform cancel it can't write files) is put
+    back into its run log from the trial's progress log (v6 runlog/writer.py, RUN_END_PREFIX).
   - The graded deliverables are copied next to each run log (<run_id>.deliverables/), so the run log, the memory copy
     and the workbook the grader read travel together and a wrong value can be traced (PRD-13 item 13).
 """
@@ -195,6 +197,31 @@ def add_items(summary: dict, run_dir: pathlib.Path) -> None:
     row["register"] = asdict(register_figures(trial))
 
 
+RUN_END_PREFIX = "runlog run_end "   # as v6/runlog/writer.py sends it
+
+
+def recover_run_end(run_dir: pathlib.Path) -> int:
+  """Each run end sent as a progress message appended to its run log, when the log has none; gives back how many."""
+  recovered = 0
+  for _, trial in find_trials(run_dir):
+    # 1. The run ends found in the trial's progress logs, by run id.
+    sent = {}
+    for text in trial.glob("agent/*.txt"):
+      for line in text.read_text(errors="replace").splitlines():
+        if RUN_END_PREFIX in line:
+          record = json.loads(line.split(RUN_END_PREFIX, 1)[1])
+          sent[record.get("run_id", "")] = record
+
+    # 2. Each run log without its end gets it.
+    for log in trial.glob("agent/**/*.runlog.jsonl"):
+      run_id = log.name.replace(".runlog.jsonl", "")
+      if run_id in sent and '"record": "run_end"' not in log.read_text(errors="replace"):
+        with open(log, "a", encoding="utf8") as f:
+          f.write(json.dumps(sent[run_id]) + "\n")
+        recovered += 1
+  return recovered
+
+
 def keep_deliverables(run_dir: pathlib.Path) -> int:
   """Each graded trial's deliverables copied next to its run log, as <run_id>.deliverables/; gives back how many
   copies were made."""
@@ -311,6 +338,7 @@ def main() -> int:
     row = read_task(run_dir / task, task, prices, version)
     summary["tasks"].append(row)
     try:   # the per-item report and the deliverables' copy never cost the run its summary (neither for a holdout)
+      recover_run_end(run_dir / task)
       if not args.holdout_gate:
         add_items(summary, run_dir / task)
         keep_deliverables(run_dir / task)

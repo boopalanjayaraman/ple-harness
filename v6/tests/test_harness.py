@@ -28,6 +28,7 @@ import openpyxl
 from v6 import harness
 from v6.memory.memory import Memory
 from v6.runlog import reader
+from v6.runlog.writer import RUN_END_PREFIX
 from v6.tests.local_session import LocalSession
 
 
@@ -389,6 +390,52 @@ class LoopTest(unittest.TestCase):
     self.assertIn("error", message)
     # The container is gone, so its working folder cannot be copied; memory's copy still is (each end step alone).
     self.assertEqual(task.copied(), ["memory.db", "state.json", "summary.md"])
+
+  def test_after_a_platform_cancel_the_run_end_is_sent_as_a_message(self):
+    # After a cancel the task bridge refuses every file write (the run log lives in the task container); progress
+    # messages still get through, so the run end goes that way, and the scoring tool puts it back in the log.
+    class Refused(Exception):
+      pass
+
+    class CancelledLater(LocalSession):
+      cancelled = False
+      async def exec(self, command, timeout_sec=120):
+        if "cancel-now" in command or self.cancelled:
+          self.cancelled = True
+          raise Refused("cancelled")
+        return await super().exec(command, timeout_sec)
+      async def write_file(self, path, data, append=False):
+        if self.cancelled:
+          raise Refused("cancelled")
+        return await super().write_file(path, data, append)
+    task = Task()
+    session = CancelledLater("Write output/report.md with a Summary section.", task.root, 6 * 3600)
+    _, contents = task.run(task.good_plan() + [call("work", ("run", {"command": "echo cancel-now"}))], session)
+    self.assertIsNone(contents.end)                                          # the log itself couldn't take it
+    sent = [m for m in session.logs if m.startswith(RUN_END_PREFIX)]
+    self.assertEqual(len(sent), 1)
+    end = json.loads(sent[0][len(RUN_END_PREFIX):])
+    self.assertEqual((end["record"], end["run_id"]), ("run_end", contents.run_id))
+    self.assertTrue(end["outcome"].startswith("error: Refused"))
+    self.assertGreater(end["calls"], 0)
+
+  def test_an_asyncio_cancel_still_runs_the_end_steps(self):
+    class Cancelling(LocalSession):
+      async def exec(self, command, timeout_sec=120):
+        if "cancel-now" in command:
+          raise asyncio.CancelledError()
+        return await super().exec(command, timeout_sec)
+    task = Task()
+    with open(task.script_path, "w") as f:
+      json.dump(task.good_plan() + [call("work", ("run", {"command": "echo cancel-now"}))], f)
+    session = Cancelling("Write output/report.md with a Summary section.", task.root, 6 * 3600)
+    with mock.patch.dict(os.environ, task.env), mock.patch.object(harness, "CONTENT_SWITCH", task.switch):
+      with self.assertRaises(asyncio.CancelledError):
+        asyncio.run(harness.solve(session))
+    logs = os.path.join(task.base, "logs")
+    contents = reader.read_log(next(os.path.join(logs, n) for n in os.listdir(logs) if n.endswith(".runlog.jsonl")))
+    self.assertEqual(contents.end.outcome, "cancelled")
+    self.assertEqual(task.copied(), ["memory.db", "state.json", "summary.md", "work"])   # no end step skipped
 
   def test_no_requirement_after_eight_work_calls_raises_the_requirements_item(self):
     task = Task()

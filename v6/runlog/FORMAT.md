@@ -38,6 +38,8 @@ The fields of each are in `runlog/entities/`, one class per file, with a comment
   tools it offered.
 - **Purpose labels** in a submission are made by the harness from the role and step number (`loop step 12`), never
   model-written text, which can contain task content. Dev runs may use any label.
+- **After a platform cancel** the task bridge refuses file writes, so a `run_end` that can't be written is sent as a
+  progress message starting `runlog run_end `; the local scoring tool appends it to the log (D-69).
 - **Totals** in `run_end` are the sums of the `model_call` records the writer wrote, so they always agree.
 - **Content only in dev runs.** Requests, replies, messages, tool inputs and tool results are written only when the
   content switch is on. In a submission only the numbers are written, and the switch cannot be turned on (it is a

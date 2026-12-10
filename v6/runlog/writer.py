@@ -20,7 +20,10 @@ Decisions:
     are written, and every purpose label is made here from the role and step number, never model-written text.
   - Each message and tool list is written once, under an id made from its exact JSON text.
   - The run_end totals are the sums of the model_call records this writer wrote, so they always agree.
-  - A record that cannot be written is skipped: logging never stops the run.
+  - A record that cannot be written is skipped: logging never stops the run. The run end is the exception: when it
+    can't be written (after a platform cancel the task bridge refuses every file write, and the log lives in the
+    task container), it is sent as a progress message instead, which still reaches the evaluator until the socket
+    closes; the local scoring tool puts it back into the log (RUN_END_PREFIX). Numbers only, as in the log.
 """
 
 from __future__ import annotations
@@ -36,6 +39,7 @@ from typing import Any
 from .entities import BudgetRecord, ContextBuild, Graded, ModelCall, PlanRecord, RunEnd, RunStart, ToolCall
 
 FORMAT_VERSION = 4
+RUN_END_PREFIX = "runlog run_end "   # a run end sent as a progress message, when the log can't take it
 # Fields written under their OpenTelemetry names (GenAI semantic conventions); the others keep their own names.
 OTEL_NAMES = {"model": "gen_ai.request.model", "input_tokens": "gen_ai.usage.input_tokens",
               "output_tokens": "gen_ai.usage.output_tokens"}
@@ -141,7 +145,9 @@ class RunLog:
     """Writes the run_end record, with the totals of the model calls this writer wrote."""
     for key, value in self.totals.items():
       setattr(end, key, round(value, 6) if key == "cost_usd" else value)
-    await self._write("run_end", end)
+    line = self._line({"record": "run_end", **self._fields(end)})
+    if not await self._append_line(line):
+      await self._send_as_message(line)
 
   # ------------------------------------------------------------------------------------------ writing
   async def _store(self, record: str, id_field: str, content: Any) -> str:
@@ -154,13 +160,30 @@ class RunLog:
 
   async def _write(self, record: str, entity: Any) -> None:
     """One record from an entity, with the OpenTelemetry names where they exist."""
-    fields = {OTEL_NAMES.get(k, k): v for k, v in dataclasses.asdict(entity).items()}
-    await self._append({"record": record, **fields})
+    await self._append({"record": record, **self._fields(entity)})
+
+  @staticmethod
+  def _fields(entity: Any) -> dict[str, Any]:
+    return {OTEL_NAMES.get(k, k): v for k, v in dataclasses.asdict(entity).items()}
+
+  def _line(self, record: dict[str, Any]) -> str:
+    return json.dumps({"run_id": self._run_id, "format_version": FORMAT_VERSION, **record}) + "\n"
 
   async def _append(self, record: dict[str, Any]) -> None:
-    line = json.dumps({"run_id": self._run_id, "format_version": FORMAT_VERSION, **record}) + "\n"
+    await self._append_line(self._line(record))
+
+  async def _append_line(self, line: str) -> bool:
+    """Appends one line to the log; False when it couldn't be written."""
     try:
       await self.session.write_file(self.path, line, append=True)
+      return True
+    except Exception:  # pylint: disable=broad-except
+      return False
+
+  async def _send_as_message(self, line: str) -> None:
+    """The line as a progress message, the one way out left after a platform cancel."""
+    try:
+      await self.session.log(RUN_END_PREFIX + line.strip())
     except Exception:  # pylint: disable=broad-except
       pass
 
