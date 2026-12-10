@@ -35,7 +35,11 @@ Decisions:
   - The entry copy is made in a temporary folder outside every git repository: the kit lists an entry's files with
     git, and inside this repository the copy would sit in a git-ignored folder and list as empty.
   - A summary is saved after every task (<version>/runs/score/<time>-<label>/), so a stopped run keeps what finished.
-  - The holdout tasks (devtools/holdouts.txt) are refused: they are never used for tuning.
+  - The holdout tasks (devtools/holdouts.txt) are refused: they are never used for tuning. The one exception is
+    --holdout-gate, for a PRD's before/after gate on the owner's go: it keeps scores only. The run log holds no
+    content (the dev switch stays off), no per-item report is made (it would carry the grader's check messages), the
+    deliverables aren't copied, and the results go to <version>/runs/holdout/, apart from the dev runs, with no
+    comparison to them.
   - Each task's summary also holds a per-item report (devtools/item_report.py) from the grader's output files and the
     deliverable; table.md opens with the failed checks counted by cause, then the per-item table.
   - The graded deliverables are copied next to each run log (<run_id>.deliverables/), so the run log, the memory copy
@@ -219,6 +223,8 @@ def main() -> int:
   ap.add_argument("--report", type=pathlib.Path, metavar="RUN", help="write the per-item report of a run on disk")
   ap.add_argument("--kit", type=pathlib.Path, default=HERE.parent / "ple")
   ap.add_argument("--tasks-dir", type=pathlib.Path, default=HERE.parent / "dataset" / "tasks")
+  ap.add_argument("--holdout-gate", action="store_true",
+                  help="score holdout tasks for a before/after gate (owner's go only): scores kept, nothing else")
   args = ap.parse_args()
 
   # The per-item report of a run already on disk: added to its summary.json (made if missing) and table.md.
@@ -242,7 +248,9 @@ def main() -> int:
   if args.spend_limit and not prices:
     ap.error("--spend-limit needs --prices")
   tasks = [t.strip() for t in args.tasks.split(",") if t.strip()]
-  if set(tasks) & set(HOLDOUTS):
+  if args.holdout_gate and not set(tasks) <= set(HOLDOUTS):
+    ap.error("--holdout-gate scores holdout tasks only")
+  if set(tasks) & set(HOLDOUTS) and not args.holdout_gate:
     print(f"refused: holdout tasks are never used for tuning: {', '.join(sorted(set(tasks) & set(HOLDOUTS)))}",
           file=sys.stderr)
     return 2
@@ -257,9 +265,9 @@ def main() -> int:
   replay = args.replay or REPLAY.get(version, "")
   if args.model == "test" and not replay:
     ap.error(f"--replay: no test model script is known for {version}")
-  RUNS = HERE / version / "runs" / "score"   # git-ignored
+  RUNS = HERE / version / "runs" / ("holdout" if args.holdout_gate else "score")   # git-ignored
   previous = sorted(RUNS.glob("*/summary.json"))
-  before = json.loads(previous[-1].read_text()) if previous else None
+  before = json.loads(previous[-1].read_text()) if previous and not args.holdout_gate else None
   label = args.label or args.model
   run_dir = RUNS / f"{datetime.datetime.now():%Y%m%d-%H%M%S}-{label}"
   run_dir.mkdir(parents=True)
@@ -283,8 +291,10 @@ def main() -> int:
       env[prefix + "PRICES"] = args.prices
     entry = pathlib.Path(tempfile.mkdtemp(prefix=f"{version}-entry-"))
     make_entry(entry, env)
-    # Dev-run content in the run log, for a version that has one: on only with this file, which git ignores.
-    if (entry / version / "runlog" / "writer.py").exists() or (entry / version / "call_trace.py").exists():
+    # Dev-run content in the run log, for a version that has one: on only with this file, which git ignores (never
+    # for a holdout gate: its run log keeps numbers only).
+    has_log = (entry / version / "runlog" / "writer.py").exists() or (entry / version / "call_trace.py").exists()
+    if has_log and not args.holdout_gate:
       (entry / version / "dev_trace.json").write_text(json.dumps({"dir": f"/logs/agent/{version}"}))
 
     # Run and grade it with the kit.
@@ -300,9 +310,10 @@ def main() -> int:
     # Keep its results.
     row = read_task(run_dir / task, task, prices, version)
     summary["tasks"].append(row)
-    try:   # the per-item report and the deliverables' copy never cost the run its summary
-      add_items(summary, run_dir / task)
-      keep_deliverables(run_dir / task)
+    try:   # the per-item report and the deliverables' copy never cost the run its summary (neither for a holdout)
+      if not args.holdout_gate:
+        add_items(summary, run_dir / task)
+        keep_deliverables(run_dir / task)
     except Exception as exc:  # pylint: disable=broad-except
       row["items_error"] = f"{type(exc).__name__}: {exc}"
     summary["spent_usd"] += row.get("usd") or 0
