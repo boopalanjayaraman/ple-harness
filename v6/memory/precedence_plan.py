@@ -20,6 +20,8 @@ from .entities import PlanChange, PlanItem
 from .memory import Memory
 
 FIRST_PRIORITY = 100   # above every other plan item; only open errors and failed hard requirements come before it
+FIRST_CAP = 8          # its calls in pass 1 (the plan may change it): a ruling from a transmittal or an order-of-
+                       # precedence clause; on Dec 10 it took a whole 15-call stretch, which pass 1 can't afford
 TEXT = ("Settle document precedence first: for each document that governs, is current, or is superseded, record "
         "kind=precedence (status governing/current/superseded, rank 1 = highest, and the source and quote of the "
         "clause that says so). If no document settles it, record kind=precedence_none with the reason.")
@@ -32,6 +34,7 @@ def seed_precedence_item(memory: Memory) -> PlanItem:
     return memory.plan(PlanChange("update", row["id"], {}))
   return memory.plan(PlanChange("add", fields={
       "text": TEXT, "priority": FIRST_PRIORITY, "kind": "work", "serves": ["document precedence"],
+      "pass_name": "draft", "cap": FIRST_CAP,
       "steps": ["search for the clause that sets the order of documents (transmittal, order of precedence, "
                 "amendments, superseded)", "read the pages found", "record kind=precedence for each document, or "
                 "kind=precedence_none with the reason"],

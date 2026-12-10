@@ -38,6 +38,8 @@ Decisions:
   - The holdout tasks (devtools/holdouts.txt) are refused: they are never used for tuning.
   - Each task's summary also holds a per-item report (devtools/item_report.py) from the grader's output files and the
     deliverable; table.md opens with the failed checks counted by cause, then the per-item table.
+  - The graded deliverables are copied next to each run log (<run_id>.deliverables/), so the run log, the memory copy
+    and the workbook the grader read travel together and a wrong value can be traced (PRD-13 item 13).
 """
 
 from __future__ import annotations
@@ -189,6 +191,20 @@ def add_items(summary: dict, run_dir: pathlib.Path) -> None:
     row["register"] = asdict(register_figures(trial))
 
 
+def keep_deliverables(run_dir: pathlib.Path) -> int:
+  """Each graded trial's deliverables copied next to its run log, as <run_id>.deliverables/; gives back how many
+  copies were made."""
+  copies = 0
+  for _, trial in find_trials(run_dir):
+    graded = trial / "deliverables"
+    for log in sorted(trial.glob("agent/**/*.runlog.jsonl")):
+      target = log.parent / log.name.replace(".runlog.jsonl", ".deliverables")
+      if graded.is_dir() and not target.exists():
+        shutil.copytree(graded, target)
+        copies += 1
+  return copies
+
+
 def main() -> int:
   ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], epilog=__doc__.split("\n\n", 1)[1],
                                formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -284,8 +300,9 @@ def main() -> int:
     # Keep its results.
     row = read_task(run_dir / task, task, prices, version)
     summary["tasks"].append(row)
-    try:   # the per-item report never costs the run its summary
+    try:   # the per-item report and the deliverables' copy never cost the run its summary
       add_items(summary, run_dir / task)
+      keep_deliverables(run_dir / task)
     except Exception as exc:  # pylint: disable=broad-except
       row["items_error"] = f"{type(exc).__name__}: {exc}"
     summary["spent_usd"] += row.get("usd") or 0

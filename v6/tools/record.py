@@ -57,11 +57,13 @@ def absolute_paths(fields: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
   expected = fields.get("expected")
   if isinstance(expected, dict) and "template" in expected:
     expected = {**expected, "template": under_root(expected["template"])}
-  # The register's file: a bare name is a file beside this deliverable (a zip's member); else as any path.
-  if isinstance(expected, dict) and isinstance(expected.get("register"), dict) and expected["register"].get("file"):
-    file = str(expected["register"]["file"])
-    beside = posixpath.join(posixpath.dirname(fields["name"]), file) if "/" not in file else under_root(file)
-    expected = {**expected, "register": {**expected["register"], "file": beside}}
+  # The register's and the findings list's file: a bare name is a file beside this deliverable (a zip's member);
+  # else as any path.
+  for key in ("register", "findings"):
+    if isinstance(expected, dict) and isinstance(expected.get(key), dict) and expected[key].get("file"):
+      file = str(expected[key]["file"])
+      beside = posixpath.join(posixpath.dirname(fields["name"]), file) if "/" not in file else under_root(file)
+      expected = {**expected, key: {**expected[key], "file": beside}}
   if expected is not None:
     fields["expected"] = expected
   return fields

@@ -396,7 +396,7 @@ def missing_records(spec: DeliverableSpec, memory: Memory) -> list[CheckProblem]
                                  "is recorded: record them (record kind=requirement); code writes the register from them"))
   if FINDINGS in wanted and count("finding") == 0:
     problems.append(CheckProblem("memory", "findings not recorded", "the task asks for findings, and no finding is "
-                                 "recorded: record them (record kind=finding) and build the list from them"))
+                                 "recorded: record them (record kind=finding); code writes the list from them"))
   return problems
 
 

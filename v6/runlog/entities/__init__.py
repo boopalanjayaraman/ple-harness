@@ -14,6 +14,7 @@
 
 """The run log's record classes, one per file."""
 
+from .budget_record import BudgetRecord
 from .context_build import ContextBuild
 from .context_cut import ContextCut
 from .graded import Graded
@@ -26,5 +27,5 @@ from .run_start import RunStart
 from .tool_call import ToolCall
 from .tool_list_entry import ToolListEntry
 
-__all__ = ["ContextBuild", "ContextCut", "Graded", "MessageEntry", "ModelCall", "PlanRecord", "RunEnd", "RunLogContents", "RunStart",
+__all__ = ["BudgetRecord", "ContextBuild", "ContextCut", "Graded", "MessageEntry", "ModelCall", "PlanRecord", "RunEnd", "RunLogContents", "RunStart",
            "ToolCall", "ToolListEntry"]

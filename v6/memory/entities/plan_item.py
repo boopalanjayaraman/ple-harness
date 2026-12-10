@@ -36,3 +36,8 @@ class PlanItem:
   round: int = 0                  # 0 for the first pass; the fix round that added it otherwise
   step: int = 0                   # the last model call that worked on it
   carried: int = 0                # how many times it was carried into a new round after being blocked
+  pass_name: str = ""             # the pass it runs in: "draft" (pass 1), "round N", or "" when only proposed
+                                  # (added in a review or an improvement round: ranked as a gap, PRD-13)
+  cap: int = 0                    # its calls at most (0: the loop's item cap); set by the plan or by code
+  calls_used: int = 0             # the calls its stretches have made
+  gap: str = ""                   # the gap it closes, "kind: why" (improvement rounds; a review's fix item)

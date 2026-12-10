@@ -28,5 +28,6 @@ class ToolContext:
   output_paths: list[str] = field(default_factory=list)   # where writes are allowed (task container)
   agent_mem_root: str = "/tmp/agent_work"   # the scripts' working folder in the task container
   step: int = 0                   # the current model call
-  mode: str = "work"              # the stretch: plan, work or review (what the tools allow, how finish behaves)
-  round: int = 0                  # the fix round (0 for the first pass)
+  mode: str = "work"              # the stretch: plan, work, review or final (what the tools allow, how finish behaves)
+  round: int = 0                  # the improvement round (0 for pass 1)
+  pass_name: str = ""             # the pass items added now belong to: "draft", "round N" ("" in a review)

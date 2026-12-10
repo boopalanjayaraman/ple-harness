@@ -236,7 +236,8 @@ class Models:
         cached_tokens=record.cached_tokens, output_tokens=record.output_tokens,
         thinking_tokens=record.thinking_tokens, cost_usd=record.dollars, retries=record.retries,
         outcome=record.outcome, raw_usage=record.raw_usage, step_kind=request.phase, plan_item=request.plan_item,
-        round=request.round,
+        round=request.round, pass_name=request.pass_name, item_calls_left=request.item_calls_left,
+        pass1_usd_left=request.pass1_usd_left, usd_left=request.usd_left, minutes_left=request.minutes_left,
         reply={"text": reply.text, "finish_reason": reply.finish_reason,
                "tool_calls": [{"id": c.id, "name": c.name, "arguments": c.args} for c in reply.tool_calls]})
     await self.run_log.model_call(call, messages=request.to_messages(), tools=request.tools)

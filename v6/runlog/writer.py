@@ -33,9 +33,9 @@ import os
 import uuid
 from typing import Any
 
-from .entities import ContextBuild, Graded, ModelCall, PlanRecord, RunEnd, RunStart, ToolCall
+from .entities import BudgetRecord, ContextBuild, Graded, ModelCall, PlanRecord, RunEnd, RunStart, ToolCall
 
-FORMAT_VERSION = 3
+FORMAT_VERSION = 4
 # Fields written under their OpenTelemetry names (GenAI semantic conventions); the others keep their own names.
 OTEL_NAMES = {"model": "gen_ai.request.model", "input_tokens": "gen_ai.usage.input_tokens",
               "output_tokens": "gen_ai.usage.output_tokens"}
@@ -127,6 +127,15 @@ class RunLog:
     if not self._content_allowed:
       plan.problems, plan.approach, plan.items = [], "", []
     await self._write("plan", plan)
+
+  async def budget(self, budget: BudgetRecord) -> None:
+    """Writes one budget record; in a submission its numbers, kinds and ids only (gap words and work items are task
+    content)."""
+    if not self._content_allowed:
+      budget.gaps = [{"kind": g.get("kind", ""), "item_id": g.get("item_id", "")} for g in budget.gaps]
+      budget.chosen = [{"item_id": c.get("item_id", ""), "cap": c.get("cap", 0)} for c in budget.chosen]
+      budget.note = ""
+    await self._write("budget", budget)
 
   async def end(self, end: RunEnd) -> None:
     """Writes the run_end record, with the totals of the model calls this writer wrote."""

@@ -51,7 +51,8 @@ NOT_IN = {"plan": {"run": "the plan step does not run commands: make it a step o
                    "write": "the plan step does not write files: make it a step of a plan item",
                    "scaffold": "the scaffold runs by itself once the plan passes its check"},
           "review": {"write": "the review does not change outputs: add a fix item with plan instead",
-                     "scaffold": "the review does not change outputs: add a fix item with plan instead"}}
+                     "scaffold": "the review does not change outputs: add a fix item with plan instead"},
+          "final": {"plan": "final assembly only assembles: write the results into the deliverable, then finish"}}
 
 
 class ToolLayer:
@@ -66,9 +67,9 @@ class ToolLayer:
     self.app_specs: list[ToolSpec] = []
     self.saved = 0   # artifacts saved so far, for unique names
 
-  def set_stretch(self, mode: str, round_number: int) -> None:
-    """The stretch the next calls belong to: plan, work or review, and the fix round."""
-    self.ctx.mode, self.ctx.round = mode, round_number
+  def set_stretch(self, mode: str, round_number: int, pass_name: str = "") -> None:
+    """The stretch the next calls belong to: plan, work, review or final, the round, and the pass."""
+    self.ctx.mode, self.ctx.round, self.ctx.pass_name = mode, round_number, pass_name
 
   def list_tools(self) -> list[ToolSpec]:
     """Every tool's name, one-line description and input fields, in a fixed order."""

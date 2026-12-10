@@ -171,6 +171,42 @@ class ToolLayerTest(unittest.TestCase):
     self.assertEqual(task.memory.plan_item("plan-1").round, 2)
     self.assertTrue(task.call("finish").finished)
 
+  def test_an_item_is_done_only_when_the_parts_it_serves_are_not_blank(self):
+    task = Task()
+    report = os.path.join(task.output, "a.md")
+    task.call("record", kind="deliverable", fields={"name": report, "format": "md", "expected": {"sections": ["A"]}})
+    task.call("plan", action="add", fields={"text": "write A", "serves": ["a.md#A", "final message"]})
+    task.call("write", path=report, content="# A\n")
+    refused = task.call("plan", action="update", id="plan-1", fields={"status": "done"})
+    self.assertIn("not marked done: these parts it serves are still blank: a.md#A", refused.preview)
+    self.assertEqual(task.memory.plan_item("plan-1").status, "in progress")
+    task.call("write", path=report, content="# A\ntext under it\n")
+    task.call("plan", action="update", id="plan-1", fields={"status": "done"})
+    self.assertEqual(task.memory.plan_item("plan-1").status, "done")   # the final message is final assembly's
+
+  def test_an_added_item_belongs_to_pass_1_in_the_draft_and_is_only_proposed_later(self):
+    task = Task()
+    task.layer.set_stretch("plan", 0, "draft")
+    task.call("plan", action="add", fields={"text": "draft W01", "cap": 4, "pass_name": "round 9"})
+    task.layer.set_stretch("work", 2, "round 2")
+    task.call("plan", action="add", fields={"text": "refine W01"})
+    task.layer.set_stretch("review", 2, "round 2")
+    task.call("plan", action="add", fields={"text": "a finding is missing", "gap": "finding: two values disagree"})
+    items = task.memory.plan_items()
+    self.assertEqual([(i.text, i.pass_name, i.cap) for i in sorted(items, key=lambda i: i.item_id)],
+                     [("draft W01", "draft", 4), ("refine W01", "", 0), ("a finding is missing", "", 0)])
+    self.assertEqual(task.memory.plan_item("plan-3").gap, "finding: two values disagree")
+
+  def test_final_assembly_changes_no_plan_and_always_hands_in(self):
+    task = Task()
+    task.layer.set_stretch("final", 1, "final assembly")
+    self.assertIn("final assembly only assembles", task.call("plan", action="add", fields={"text": "x"}).preview)
+    report = os.path.join(task.output, "a.md")
+    task.call("record", kind="deliverable", fields={"name": report, "format": "md", "expected": {"sections": ["A"]}})
+    done = task.call("finish", final_message="As far as it got.")      # the section is missing: accepted anyway
+    self.assertTrue(done.finished)
+    self.assertIn("finish accepted: handed in with", done.preview)
+
   def test_a_deliverable_entry_with_a_wrong_shape_is_refused_with_the_shape(self):
     task = Task()
     bad = task.call("record", kind="deliverable", fields={"name": "/out/x.xlsx", "format": "xlsx", "expected": {

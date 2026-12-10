@@ -17,6 +17,9 @@
 from .check_problem import CheckProblem
 from .check_report import CheckReport
 from .deliverable_spec import DeliverableSpec
+from .fallback_result import FallbackResult
+from .findings_result import FindingsResult
+from .findings_spec import FindingsSpec
 from .output_spec import OutputSpec
 from .package_result import PackageResult
 from .register_result import RegisterResult
@@ -27,5 +30,5 @@ from .template_file import TemplateFile
 from .writer_content import WriterContent
 from .written_file import WrittenFile
 
-__all__ = ["CheckProblem", "CheckReport", "DeliverableSpec", "OutputSpec", "PackageResult", "RegisterResult", "RegisterSpec", "ScaffoldResult", "SheetSpec",
+__all__ = ["CheckProblem", "CheckReport", "DeliverableSpec", "FallbackResult", "FindingsResult", "FindingsSpec", "OutputSpec", "PackageResult", "RegisterResult", "RegisterSpec", "ScaffoldResult", "SheetSpec",
            "TemplateFile", "WriterContent", "WrittenFile"]

@@ -16,6 +16,7 @@
 
 from dataclasses import dataclass, field
 
+from .findings_spec import FindingsSpec
 from .register_spec import RegisterSpec
 from .sheet_spec import SheetSpec
 
@@ -30,3 +31,4 @@ class OutputSpec:
   sections: list[str] = field(default_factory=list)       # reports
   members: list[str] = field(default_factory=list)        # a container's members, at its root unless a path says so
   register: RegisterSpec | None = None                    # the register this output holds or names, if any
+  findings: FindingsSpec | None = None                    # the findings list this output holds or names, if any

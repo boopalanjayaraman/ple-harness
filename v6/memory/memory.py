@@ -492,10 +492,12 @@ class Memory:
         item_id = f"plan-{seq}"
         self.conn.execute(
             "INSERT INTO plan_items (id, seq, text, status, priority, work_item, note, kind, round, step, "
-            "depends_on, serves, steps, inputs, outputs, criteria) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "pass_name, cap, calls_used, gap, depends_on, serves, steps, inputs, outputs, criteria) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (item_id, seq, fields.get("text", ""), fields.get("status", "pending"), int(fields.get("priority", 0)),
              fields.get("work_item", ""), fields.get("note", ""), fields.get("kind", "work"),
-             int(fields.get("round", 0)), int(fields.get("step", 0)),
+             int(fields.get("round", 0)), int(fields.get("step", 0)), fields.get("pass_name", ""),
+             int(fields.get("cap") or 0), int(fields.get("calls_used") or 0), fields.get("gap", ""),
              *[json.dumps(as_list(fields.get(name))) for name in LIST_FIELDS]))
       # 2. A change to an existing item.
       else:
@@ -504,7 +506,8 @@ class Memory:
           raise KeyError(f"no plan item {item_id}")
         if change.action == "block":
           fields["status"] = "blocked"
-        for column in ("text", "status", "priority", "work_item", "note", "kind", "round", "step", "carried"):
+        for column in ("text", "status", "priority", "work_item", "note", "kind", "round", "step", "carried",
+                       "pass_name", "cap", "calls_used", "gap"):
           if column in fields:
             self.conn.execute(f"UPDATE plan_items SET {column} = ? WHERE id = ?", (fields[column], item_id))
         for column in LIST_FIELDS:
@@ -525,9 +528,10 @@ class Memory:
     """The whole plan, in the order the queue takes it."""
     return plan_order(self.conn)
 
-  def next_plan_item(self) -> PlanItem | None:
-    """The next work or fix item to run (the loop's choice of what to work on)."""
-    return next_plan_item(self.conn)
+  def next_plan_item(self, pass_name: str | None = None, only: set[str] | None = None) -> PlanItem | None:
+    """The next work or fix item to run (the loop's choice of what to work on): of one pass, and among some ids,
+    when given."""
+    return next_plan_item(self.conn, pass_name, only)
 
   def plan_item(self, item_id: str) -> PlanItem | None:
     row = self.conn.execute("SELECT * FROM plan_items WHERE id = ?", (item_id,)).fetchone()

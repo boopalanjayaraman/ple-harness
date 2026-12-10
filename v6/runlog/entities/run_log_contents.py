@@ -17,6 +17,7 @@
 from dataclasses import dataclass, field
 from typing import Any
 
+from .budget_record import BudgetRecord
 from .context_build import ContextBuild
 from .graded import Graded
 from .model_call import ModelCall
@@ -35,6 +36,7 @@ class RunLogContents:
   tools: list[ToolCall] = field(default_factory=list)
   builds: list[ContextBuild] = field(default_factory=list)
   plans: list[PlanRecord] = field(default_factory=list)
+  budgets: list[BudgetRecord] = field(default_factory=list)
   messages: dict[str, dict[str, Any]] = field(default_factory=dict)       # message id -> message
   tool_lists: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
   end: RunEnd | None = None

@@ -22,11 +22,9 @@ from dataclasses import dataclass
 
 @dataclass
 class LoopSettings:
-  max_calls: int = 250              # V6_MAX_CALLS: model calls at most, then hand in (D-31; the cost limit, $15 for
-                                    # a paid dev run, is the model layer's V6_USD_LIMIT)
   context_limit: int = 100_000      # V6_CONTEXT_LIMIT: tokens per call; the context builder cuts below it
   intake_sec: float = 1200          # V6_INTAKE_SEC: intake's time share
-  reserve_sec: float = 600          # V6_RESERVE_SEC: stop the loop with this much time left, for hand-in
+  reserve_sec: float = 600          # V6_RESERVE_SEC: the task deadline's last seconds, kept for hand-in
   overview_tokens: int = 8000       # the file overview's size in the fixed opening, headings included
   memory_dir: str = "/tmp/agent_mem"   # V6_MEMORY_DIR: working memory, in the harness's own container
   task_mem_dir: str = "/tmp/agent_work"  # V6_TASK_MEM_DIR: the scripts' folder (helper, outbox, export) in the task's
@@ -34,18 +32,27 @@ class LoopSettings:
   level: str = "high"               # the thinking level of every call
   plan_calls: int = 6               # V6_PLAN_CALLS: the plan step's calls at most ("a few calls")
   plan_share: float = 0.08          # V6_PLAN_SHARE: the plan step's share of the cost limit (5-10%)
-  item_calls: int = 15              # V6_ITEM_CALLS: one plan item's calls at most, then it is blocked
+  item_calls: int = 15              # V6_ITEM_CALLS: one item's cap at most (D-59); at its cap it stops (D-47)
   review_calls: int = 8             # V6_REVIEW_CALLS: one review's calls at most
-  reserve_share: float = 0.20       # V6_RESERVE_SHARE: share of the calls and the cost kept back for review and the
-                                    # last rebuild; the first pass of work stops there
+  # D-60: no overall call cap. Money is the model layer's V6_USD_LIMIT ($15 a task in dev runs); time is below.
+  work_stop_sec: float = 15300      # V6_WORK_STOP_SEC: new work stops 4 h 15 min after the start
+  run_end_sec: float = 16200        # V6_RUN_END_SEC: everything done by 4.5 h (final assembly fits between the two)
+  pass1_share: float = 0.30         # pass 1's ceiling: this share of the money limit (D-59, D-60)
+  pass1_overrun: float = 0.10       # more pass 1 may spend, only to draft work items still undrafted
+  final_calls: int = 8              # F: final assembly's calls, always kept (D-56)
+  round_items: int = 3              # the "top few" gaps worked in each improvement round (D-59's example: three)
+  no_progress_rounds: int = 2       # improvement rounds in a row closing no gap before the run ends (D-60)
+  call_usd: float = 0.04            # V6_CALL_USD: a call's cost until the run has its own average (Dec 10: $0.036
+                                    # a call, the plan step $0.043); turns pass 1's money ceiling into calls
 
   @classmethod
   def from_env(cls) -> LoopSettings:
     env = os.environ.get
-    return cls(max_calls=int(env("V6_MAX_CALLS") or 250), context_limit=int(env("V6_CONTEXT_LIMIT") or 100_000),
+    return cls(context_limit=int(env("V6_CONTEXT_LIMIT") or 100_000),
                intake_sec=float(env("V6_INTAKE_SEC") or 1200), reserve_sec=float(env("V6_RESERVE_SEC") or 600),
                memory_dir=env("V6_MEMORY_DIR") or "/tmp/agent_mem", log_dir=env("V6_LOG_DIR") or "/logs/agent/v6",
                task_mem_dir=env("V6_TASK_MEM_DIR") or "/tmp/agent_work",
                plan_calls=int(env("V6_PLAN_CALLS") or 6), plan_share=float(env("V6_PLAN_SHARE") or 0.08),
                item_calls=int(env("V6_ITEM_CALLS") or 15), review_calls=int(env("V6_REVIEW_CALLS") or 8),
-               reserve_share=float(env("V6_RESERVE_SHARE") or 0.20))
+               work_stop_sec=float(env("V6_WORK_STOP_SEC") or 15300),
+               run_end_sec=float(env("V6_RUN_END_SEC") or 16200), call_usd=float(env("V6_CALL_USD") or 0.04))

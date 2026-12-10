@@ -14,9 +14,12 @@
 
 """The next ready item of the plan: a priority queue with dependencies.
 
-Decision: unresolved errors come first, then failed hard requirements, then plan items. A plan item is ready when it
-is pending or in progress and every item it depends on is done; among ready items the highest priority wins, then the
-oldest.
+Decisions:
+  - Unresolved errors come first, then failed hard requirements, then plan items. A plan item is ready when it is
+    pending or in progress and every item it depends on is done or blocked; among ready items the highest priority
+    wins, then the oldest.
+  - A blocked item doesn't hold up the items that wait for it (D-47): they start anyway, with its gaps in their brief
+    as assumptions. On Dec 10 one blocked recording item held up every later item, and no design ran.
 """
 
 from __future__ import annotations
@@ -44,7 +47,9 @@ def item_from_row(row: sqlite3.Row) -> PlanItem:
   lists = {name: json.loads(row[name] or "[]") for name in LIST_FIELDS}
   return PlanItem(item_id=row["id"], text=row["text"], status=row["status"], priority=row["priority"],
                   work_item=row["work_item"] or "", note=row["note"] or "", kind=row["kind"] or "work",
-                  round=row["round"] or 0, step=row["step"] or 0, carried=row["carried"] or 0, **lists)
+                  round=row["round"] or 0, step=row["step"] or 0, carried=row["carried"] or 0,
+                  pass_name=row["pass_name"] or "", cap=row["cap"] or 0, calls_used=row["calls_used"] or 0,
+                  gap=row["gap"] or "", **lists)
 
 
 def plan_order(conn: sqlite3.Connection) -> list[PlanItem]:
@@ -52,13 +57,19 @@ def plan_order(conn: sqlite3.Connection) -> list[PlanItem]:
   return [item_from_row(r) for r in conn.execute("SELECT * FROM plan_items ORDER BY priority DESC, seq")]
 
 
-def next_plan_item(conn: sqlite3.Connection) -> PlanItem | None:
+def next_plan_item(conn: sqlite3.Connection, pass_name: str | None = None,
+                   only: set[str] | None = None) -> PlanItem | None:
   """The next ready item of the plan itself (work and fix items; errors and failed requirements left out): the
-  highest-priority pending or in-progress item whose dependencies are done."""
+  highest-priority pending or in-progress item whose dependencies are done or blocked; of one pass, and among some
+  ids, when given."""
   items = plan_order(conn)
-  done = {i.item_id for i in items if i.status == "done"}
+  settled = {i.item_id for i in items if i.status in ("done", "blocked")}
   for item in items:
-    if item.kind in ("work", "fix") and item.status in ("pending", "in progress") and set(item.depends_on) <= done:
+    if pass_name is not None and item.pass_name != pass_name:
+      continue
+    if only is not None and item.item_id not in only:
+      continue
+    if item.kind in ("work", "fix") and item.status in ("pending", "in progress") and set(item.depends_on) <= settled:
       return item
   return None
 
@@ -79,8 +90,8 @@ def next_ready(conn: sqlite3.Connection) -> PlanItem | None:
 
   # 3. The highest-priority plan item whose dependencies are done.
   rows = conn.execute("SELECT * FROM plan_items ORDER BY priority DESC, seq").fetchall()
-  done = {r["id"] for r in rows if r["status"] == "done"}
+  settled = {r["id"] for r in rows if r["status"] in ("done", "blocked")}
   for row in rows:
-    if row["status"] in ("pending", "in progress") and set(json.loads(row["depends_on"] or "[]")) <= done:
+    if row["status"] in ("pending", "in progress") and set(json.loads(row["depends_on"] or "[]")) <= settled:
       return item_from_row(row)
   return None

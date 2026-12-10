@@ -60,4 +60,6 @@ matches, the reply shows the closest passages. For other kinds the quote must be
   members, sections, columns (lists of names), sheets ([{"name": ..., "header": [...]}]), live_formulas ({sheet:
   [columns]}), rows ({sheet: [[the values of the sheet's first columns, one list per required row], ...]}),
   register ({"sheet": ..., "columns": [...], "file": the workbook or CSV inside a zip, "min_share": the least share
-  of requirements the instruction asks for, "counts_against": what the instruction says counts against it})."""
+  of requirements the instruction asks for, "counts_against": what the instruction says counts against it}),
+  findings ({"sheet": ..., "columns": [...], "file": the workbook or CSV inside a zip}: code writes the findings
+  list from the finding records)."""

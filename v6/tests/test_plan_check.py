@@ -45,13 +45,18 @@ class Plan:
     self.add(kind="plan", text="record the rules, size by script, build from records")
     self.add(text="record requirements", serves=["C01", "C02"], steps=["search", "record"], inputs=["task files"],
              outputs=["requirements"], criteria=["every hard rule recorded"])
-    self.add(text="size C01 and C02", serves=["C01", "C02", "study.xlsx/Items"], steps=["run size.py"],
+    self.add(text="draft C01", serves=["C01", "study.xlsx/Items"], steps=["run size.py"],
              inputs=["requirements", "task/rates.xlsx"], outputs=["sizes"], criteria=["each size passes the rules"])
     self.add(text="build", serves=["Register", "report.md#Costs", "notes.txt", "final message"],
              steps=["run build.py", "check"], inputs=["sizes", "requirements"], outputs=["the workbook"],
              criteria=["check passes"])
+    self.add(text="draft C02", serves=["C02"], steps=["run size.py"], inputs=["requirements"], outputs=["C02 size"],
+             criteria=["sized"])
 
   def add(self, **fields):
+    """An item of pass 1, with a small cap unless given."""
+    if fields.get("kind") != "plan":
+      fields = {"pass_name": "draft", "cap": 5, **fields}
     return self.memory.plan(PlanChange("add", fields=fields))
 
   def problems(self) -> list[str]:
@@ -84,8 +89,8 @@ class PlanCheckTest(unittest.TestCase):
     plan = Plan()
     plan.add(text="vague", serves=["C01"], inputs=["requirements"])
     problems = " ".join(plan.problems())
-    self.assertIn("plan-5 has no steps", problems)
-    self.assertIn("plan-5 has no acceptance criteria", problems)
+    self.assertIn("plan-6 has no steps", problems)
+    self.assertIn("plan-6 has no acceptance criteria", problems)
 
   def test_an_input_nothing_produces(self):
     plan = Plan()
@@ -123,7 +128,7 @@ class PlanCheckTest(unittest.TestCase):
                     criteria=["check shows no cited clause left unrecorded"])
     plan.add(priority=99, **resolver)                     # before the recording item: not good enough
     self.assertIn("add a \"resolve citations\" item", " ".join(check_plan(plan.memory, with_register).problems))
-    plan.memory.plan(PlanChange("update", "plan-5", {"depends_on": ["plan-2"]}))
+    plan.memory.plan(PlanChange("update", "plan-6", {"depends_on": ["plan-2"]}))
     self.assertNotIn("resolve citations", " ".join(check_plan(plan.memory, with_register).problems))
 
   def test_the_ordering_problem_says_how_to_fix_it(self):
@@ -131,6 +136,32 @@ class PlanCheckTest(unittest.TestCase):
     plan.memory.plan(PlanChange("update", "plan-3", {"priority": 10, "inputs": ["task/rates.xlsx"]}))
     self.assertIn("give the item that records them a higher priority, or add it to plan-3's depends_on",
                   " ".join(plan.problems()))
+
+  def test_pass_1_drafts_every_work_item_with_an_item_serving_it_alone(self):
+    plan = Plan()
+    plan.memory.plan(PlanChange("update", "plan-5", {"serves": ["C01", "C02"]}))   # one item for both: no draft of C02
+    self.assertIn("pass 1 drafts every work item: add one item per work item", " ".join(plan.problems()))
+    self.assertIn("for: C02", " ".join(plan.problems()))
+
+  def test_every_pass_1_item_needs_a_cap_within_the_item_cap(self):
+    plan = Plan()
+    plan.memory.plan(PlanChange("update", "plan-3", {"cap": 0}))
+    plan.memory.plan(PlanChange("update", "plan-4", {"cap": 20}))
+    problems = " ".join(plan.problems())
+    self.assertIn("plan-3 needs a cap: its calls at most, from 1 to 15", problems)
+    self.assertIn("plan-4 needs a cap", problems)
+
+  def test_the_caps_add_up_to_no_more_than_pass_1s_ceiling(self):
+    plan = Plan()                                                        # four items of 5 calls: 20
+    self.assertEqual(check_plan(plan.memory, spec(), pass1_calls=20).problems, [])
+    self.assertIn("pass 1's caps add up to 20 calls, over its ceiling of about 19 calls",
+                  " ".join(check_plan(plan.memory, spec(), pass1_calls=19).problems))
+
+  def test_items_proposed_later_are_not_held_to_pass_1s_rules(self):
+    plan = Plan()
+    plan.memory.plan(PlanChange("add", fields={"text": "refine C01", "serves": ["C01"], "steps": ["s"],
+                                               "inputs": ["requirements"], "criteria": ["c"]}))
+    self.assertEqual(plan.problems(), [])
 
   def test_design_before_requirements(self):
     plan = Plan()

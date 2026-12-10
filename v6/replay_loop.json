@@ -6,15 +6,16 @@
       "sheets": [{"name": "Register", "header": ["req_id", "document", "clause", "requirement", "value", "applies_to"]}],
       "register": {"sheet": "Register", "columns": ["req_id", "document", "clause", "requirement", "value", "applies_to"]}}}}},
     {"name": "record", "arguments": {"kind": "work_item", "fields": {"item_id": "W01", "kind": "test"}}},
-    {"name": "plan", "arguments": {"action": "add", "fields": {"kind": "plan", "text": "test model: settle precedence, record the requirements, write the note"}}},
-    {"name": "plan", "arguments": {"action": "add", "fields": {"text": "test model: record the requirements", "serves": ["W01"], "priority": 50,
+    {"name": "plan", "arguments": {"action": "add", "fields": {"kind": "plan", "text": "test model: settle precedence, record the key requirements, draft W01 into the note"}}},
+    {"name": "plan", "arguments": {"action": "add", "fields": {"text": "test model: record the key requirements", "priority": 50, "cap": 4,
       "steps": ["search", "record", "follow citations"], "inputs": ["task files"],
       "outputs": ["requirements: design criteria, project documents, methods, governance"],
-      "criteria": ["the folder is listed", "check shows no cited clause left unrecorded"]}}},
-    {"name": "plan", "arguments": {"action": "add", "fields": {"text": "test model: resolve citations", "serves": ["W01"],
+      "criteria": ["the folder is listed"]}}},
+    {"name": "plan", "arguments": {"action": "add", "fields": {"text": "test model: resolve citations", "cap": 3,
       "steps": ["record the cited clauses check lists"], "inputs": ["requirements"], "outputs": ["cited clauses"],
       "depends_on": ["plan-3"], "criteria": ["check shows no cited clause left unrecorded"]}}},
-    {"name": "plan", "arguments": {"action": "add", "fields": {"text": "test model: write the note", "serves": ["W01", "test_model_note.md#Summary", "test_model_register.xlsx/Register"],
+    {"name": "plan", "arguments": {"action": "add", "fields": {"text": "test model: draft W01 and write the note", "cap": 4,
+      "serves": ["W01", "test_model_note.md#Summary", "test_model_register.xlsx/Register"],
       "steps": ["write the Summary", "check", "finish"], "inputs": ["requirements"], "outputs": ["output/test_model_note.md"], "criteria": ["check passes"]}}}]},
   {"phase": "plan", "text": "test model: plan complete"},
   {"phase": "work", "tool_calls": [
@@ -29,8 +30,12 @@
     {"name": "plan", "arguments": {"action": "update", "id": "plan-4", "fields": {"status": "done", "note": "no cited clause left"}}}]},
   {"phase": "work", "tool_calls": [
     {"name": "write", "arguments": {"path": "output/test_model_note.md", "content": "Written by the test model.\n", "append": true}},
-    {"name": "check", "arguments": {}}]},
+    {"name": "check", "arguments": {}},
+    {"name": "plan", "arguments": {"action": "update", "id": "plan-5", "fields": {"status": "done"}}}]},
   {"phase": "work", "tool_calls": [
     {"name": "finish", "arguments": {"final_message": "test model: done"}}]},
-  {"phase": "review", "text": "test model: no problems"}
+  {"phase": "review", "text": "test model: no problems"},
+  {"phase": "final assembly", "tool_calls": [
+    {"name": "check", "arguments": {}},
+    {"name": "finish", "arguments": {"final_message": "test model: final assembly done"}}]}
 ]

@@ -36,6 +36,8 @@ SHAPES = {
     "register": ('{"sheet": its sheet, "columns": [its columns, in order], "file": the workbook or CSV holding it when '
                  'this deliverable is a zip, "min_share": the least share of requirements the instruction asks for, '
                  '"counts_against": what counts against it, in the instruction\'s words}'),
+    "findings": ('{"sheet": its sheet, "columns": [its columns, in order], "file": the workbook or CSV holding it when '
+                 'this deliverable is a zip}'),
 }
 
 
@@ -80,6 +82,14 @@ def shape_problems(name: str, expected: Any, format_: str = "") -> list[str]:
       problems.append(f"register must be {SHAPES['register']}")
     elif format_ == "zip" and not register.get("file"):
       problems.append("register.file: name the workbook or CSV inside the zip that holds the register")
+  if "findings" in expected:
+    findings = expected["findings"]
+    good = (isinstance(findings, dict) and text_list(findings.get("columns")) and findings.get("columns")
+            and isinstance(findings.get("sheet", ""), str) and isinstance(findings.get("file", ""), str))
+    if not good:
+      problems.append(f"findings must be {SHAPES['findings']}")
+    elif format_ == "zip" and not findings.get("file"):
+      problems.append("findings.file: name the workbook or CSV inside the zip that holds the findings list")
   if "live_formulas" in expected:
     live = expected["live_formulas"]
     if not (isinstance(live, dict) and all(text_list(v) for v in live.values())):

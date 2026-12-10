@@ -14,8 +14,10 @@
 
 """The loop's data types, one per file."""
 
+from .budget_state import BudgetState
+from .gap import Gap
 from .plan_check_report import PlanCheckReport
 from .stretch import Stretch
 from .version import Version
 
-__all__ = ["PlanCheckReport", "Stretch", "Version"]
+__all__ = ["BudgetState", "Gap", "PlanCheckReport", "Stretch", "Version"]

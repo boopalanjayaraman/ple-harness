@@ -44,8 +44,10 @@ class StructuredTest(unittest.TestCase):
   def test_a_file_that_will_not_parse_is_kept_as_text(self):
     self.assertEqual(convert("broken.json", "{not json").pages[0].text, "{not json")
 
-  def test_a_run_may_make_250_calls(self):
-    self.assertEqual(LoopSettings().max_calls, 250)
+  def test_a_run_has_no_call_cap_only_money_and_time(self):
+    settings = LoopSettings()
+    self.assertFalse(hasattr(settings, "max_calls"))                       # D-60
+    self.assertEqual((settings.work_stop_sec, settings.run_end_sec), (4.25 * 3600, 4.5 * 3600))
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@
 """Reads a run log of any format version into a RunLogContents (for the viewer and the tests).
 
 Version 1 is the earlier v6 trace (records `call` and `tool`, written by v6/call_trace.py); versions 2 and 3 are
-FORMAT.md (3 adds the plan record and the stretch fields of a model call).
+FORMAT.md (3 adds the plan record and the stretch fields of a model call; 4 the budget record and budget fields).
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ import dataclasses
 import json
 from typing import Any
 
-from .entities import (ContextBuild, ContextCut, Graded, ModelCall, PlanRecord, RunEnd, RunLogContents, RunStart,
+from .entities import (BudgetRecord, ContextBuild, ContextCut, Graded, ModelCall, PlanRecord, RunEnd, RunLogContents, RunStart,
                        ToolCall)
 
 # OpenTelemetry names back to the entities' field names.
@@ -82,6 +82,8 @@ def read_log(path: str) -> RunLogContents:
       contents.calls.append(ModelCall(**fields_for(ModelCall, record)))
     elif kind == "tool_call":
       contents.tools.append(ToolCall(**fields_for(ToolCall, record)))
+    elif kind == "budget":
+      contents.budgets.append(BudgetRecord(**fields_for(BudgetRecord, record)))
     elif kind == "plan":
       contents.plans.append(PlanRecord(**fields_for(PlanRecord, record)))
     elif kind == "run_end":

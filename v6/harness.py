@@ -12,52 +12,50 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Harness v6: one model in one loop, working through code and records (the v6 single-loop design, corrected 3 Dec:
-plan, work item by item, review, fix rounds).
+"""Harness v6: one model in one loop, working through code and records (the v6 single-loop design; PRD-13: draft
+everything first, then improve the biggest gaps).
 
   1. Start: the run log, working memory, intake of every task file (no model calls), the file overview, the seeded
      first plan item (settle document precedence), the scripts' helper in the task container, the tools.
-  2. Plan step: the model records the deliverable spec, the work items, the approach and an item-level plan; code
-     checks the plan's shape and sends it back once with the reasons if it fails.
-  3. Work: one plan item at a time, each in its own stretch of calls (the fixed opening, the item's brief with the
-     records it needs, its own recent steps, then state and summary).
-  4. Review: a fresh stretch holds the output against the recorded criteria, requirements and the check; each
-     problem becomes a fix item at the top of the plan. 5. Fix rounds: work and review again, up to the round cap.
-  6. Hand in: the best version kept when a cap stopped the rounds; zips rebuilt, deliverables checked, final message.
+  2. Plan step: the model records the deliverable spec, the work items, the approach and pass 1's items, each with a
+     cap; code checks the plan's shape (a draft item per work item, caps within pass 1's ceiling) and sends it back
+     once with the reasons if it fails.
+  3. Pass 1, the draft: the plan's items one at a time, each in its own stretch of at most its cap, until they are
+     done or pass 1's ceiling is spent (then, within the overrun, only drafts of work items still undrafted).
+  4. Improvement rounds: code ranks the gaps (the review's proposals among them), the top few become items capped at
+     15 calls, they are worked and written back, and a review follows a round that did work.
+  5. Final assembly: F calls that only assemble; when it doesn't finish, code writes a report section from the
+     records. 6. Hand in: the register and findings from the records, zips rebuilt, deliverables checked.
 
 Decisions:
-  - Every way out (review passed, a cap, a limit, an error) goes through the same end: the run log's end record, the
-    dev-run copy of memory next to the log, and a return to the serve layer, which sends "done". solve never raises.
+  - No overall call cap (D-60): new work stops on money (final assembly's share kept back), at 4 h 15 min, when two
+    rounds in a row close no gap, when no gaps remain, or when nothing can start after one re-plan (D-48). Final
+    assembly then always runs (D-56), within 4.5 h. loop/budget.py holds the limits.
+  - Every way out (a limit, an error) goes through the same end: the run log's end record, the dev-run copy of
+    memory next to the log, and a return to the serve layer, which sends "done". solve never raises.
   - Each stretch has its own conversation and its own context builder; nothing from one stretch's conversation goes
     into another: what later stretches need is in the records (and in messages.jsonl for the record).
-  - Rounds: after each review, every item not done (pending, blocked or in progress) goes into the next round as a
-    fix item, so a blocked item gets a fresh stretch (D-32). The run ends when every item is done and the review adds
-    nothing, or when the work budget or a run-wide limit runs out; there is no cap on rounds.
-  - Budgets: the plan step has a few calls and about 8% of the cost limit; the first pass of work stops with 20% of
-    the calls and the cost kept back; fix work stops one review's calls before the call limit and with 10% of the
-    cost kept back; reviews use what is left. A work item has 15 calls at most, then it is blocked with the reason.
+  - An item stops at its cap without holding up the items that wait for it (D-47): it is blocked with the reason,
+    and becomes a gap for the next ranking; an item the budget stopped goes back to pending. D-41's limit stays: an
+    item carried into a round once and stopped again isn't ranked again.
+  - A review runs only after a pass or round that did work (D-49), and gets code's ranked gaps.
   - A stretch ends: the plan step and the review when the model answers without a tool call (or the review calls
-    finish); a work item when it is marked done or blocked, when finish is accepted (the work goes to review), at
-    its cap, or after three answers without a tool call.
-  - "Best version": each round's output folder is kept in the task's container with its failed checks; when a cap
-    ends the rounds, the one with the fewest is handed in.
-  - One set of instructions per step kind (plan, work, review; fix items use work's), each fixed for every call of
-    its kind; the step's brief carries what varies (which item of how many, the plan as a checklist, the round).
-  - The plan step is given the task's instruction labelled as such, every document's headings, the templates'
-    sheets and headers and every record kind's fields, so it plans without reading; a plan sent back always gets its
-    few calls; once the plan passes, code builds the deliverable's skeleton (scaffold).
-  - The outcome says what happened: "finished" only when the last review adds nothing and no item is pending and
-    the check passes; otherwise "work budget used" (no budget for another round), "work left after review" (nothing
-    left to work on but the check still fails) or the limit that stopped it, and the best version is handed in.
-  - The plan is written to the run log after the plan step, after a send-back, after each round and at the end.
+    finish); a work item when it is marked done or blocked, when finish is accepted, at its cap, when the budget
+    stops new work, or after three answers without a tool call; final assembly at finish or after its F calls.
+  - "Best version": the output folder is kept after pass 1 and each round with its failed checks; the one with the
+    fewest is handed back before final assembly.
+  - One set of instructions per step kind (plan, work, review; fix items and final assembly use work's), each fixed
+    for every call of its kind; the step's brief carries what varies.
+  - The plan is written to the run log after the plan step, a send-back, a re-plan, pass 1, each round and at the
+    end; a budget record marks each turning point (budgets set, pass 1 start and end, each round with its ranked
+    gaps and chosen items, final assembly, the fallback).
   - Cited names are resolved by the model in one call per batch of new names (loop/resolve.py), after any work call
     that records requirements citing names not resolved yet; the answers are reference records (PRD-11 item 13).
-  - The register is written by code from the requirement records (deliverables/register.py): after any call whose
-    tools changed the requirements, and again at hand-in before the zips are rebuilt. The model's scripts do not
-    write it.
+  - The register and the findings list are written by code from the records (deliverables/register.py, findings.py):
+    after any call whose tools changed them, and again at hand-in. The model's scripts do not write them.
   - Records enforced: after 8 work calls with no requirement recorded (the $2 run recorded none in 34 calls), the
-    model is told, and the item that records the requirements (or a new one) goes to the top of the plan, above
-    fix items; if another item was being worked on, its stretch ends and it goes back to pending. Once per run.
+    model is told, and the item that records the requirements (or a new one) goes to the top of the plan; if another
+    item was being worked on, its stretch ends and it goes back to pending. Once per run.
 """
 
 from __future__ import annotations
@@ -72,7 +70,10 @@ from typing import Any
 
 from .context.builder import ContextBuilder
 from .context.entities import FixedOpening
+from .deliverables.blank_parts import blank_parts
 from .deliverables.check import check
+from .deliverables.fallback_report import write_fallback_section
+from .deliverables.findings import write_findings
 from .deliverables.package import package
 from .deliverables.register import write_register
 from .deliverables.scaffold import scaffold
@@ -84,13 +85,15 @@ from .intake.intake import run_intake
 from .intake.overview import make_overview, templates_text
 from .intake.packages import list_packages
 from .intake.task_folder import task_folder
-from .loop.briefs import plan_brief, plan_sent_back, review_brief, work_brief
-from .loop.entities import Stretch, Version
-from .loop.plan_check import check_plan, deliverable_parts
+from .loop.briefs import final_brief, plan_brief, plan_sent_back, replan_brief, review_brief, work_brief
+from .loop.budget import Budget
+from .loop.entities import Gap, Stretch, Version
+from .loop.gaps import close_gone, closed_gaps, code_gaps, gap_items, rank_gaps
+from .loop.plan_check import check_plan, deliverable_parts, drafted_work_item
 from .loop import resolve
 from .loop.versions import best_version, restore_version, save_version
 from .memory.bridges import install_helper
-from .memory.entities import PlanChange
+from .memory.entities import PlanChange, PlanItem
 from .memory.memory import Memory
 from .memory.precedence_plan import seed_precedence_item
 from .memory.record_fields import RECORD_FIELDS
@@ -106,6 +109,8 @@ CONTENT_SWITCH = os.path.join(V6, "dev_trace.json")   # git-ignored: only a dev 
 MAX_NUDGES = 3
 SEND_BACK_CALLS = 3   # the calls the plan step gets to fix its plan after the check sends it back
 NUDGE = "Continue with the tools on this item. When its criteria are met, update it to done with plan."
+MINIMAL_DRAFT = ("Pass 1's ceiling is reached: give this work item a minimal draft now (quick values written into "
+                 "the deliverable), then mark the item done; improvement rounds refine it.")
 REQUIREMENTS_AFTER = 8          # work calls with no requirement recorded before the requirements item is raised
 REQUIREMENTS_PRIORITY = 900     # above fix items (500), below open errors and failed hard requirements (1000)
 REQUIREMENTS_NUDGE = ("No requirement is recorded after {calls} work calls. Record the requirements before more "
@@ -117,8 +122,6 @@ REQUIREMENTS_ITEM = {"text": "Record the requirements", "kind": "work", "serves"
                                "read the pages found", "record kind=requirement for each rule, with its source and "
                                "an exact quote"],
                      "criteria": ["every hard rule that applies to a work item or a deliverable is recorded"]}
-LAST_CHANCE = ("A limit has stopped the work. No deliverable exists yet: build the deliverables now from what is on "
-               "disk (one run of your build script, or write them directly), then call finish.")
 OUTCOMES = {NoAnswer.BUDGET: "cost limit", NoAnswer.TIME_UP: "time limit", NoAnswer.REJECTED: "error: call rejected",
             NoAnswer.TOO_LONG: "error: request too long"}
 
@@ -137,24 +140,36 @@ class Run:
     self.run_log = RunLog(session, settings.log_dir, CONTENT_SWITCH)
     self.memory: Memory | None = None
     self.models: Models | None = None
+    self.budget: Budget | None = None
     self.calls = 0
-    self.stopped = False         # a run-wide limit (calls, cost, time) stopped the work
+    self.stopped = False         # a call got no answer (the model layer's cost or time limit, or an error)
+    self.ending = ""             # why new work ended: a limit, no progress, no gaps left, nothing can start
     self.outcome = "error: did not start"
     self.final_message = ""
+    self.fallback_section = ""   # the fallback's report section, when there was no report to add it to
     self.versions: list[Version] = []
     self.now: dict[str, Any] = {}   # the current stretch, shown in state.json
+    self.pass_name = ""          # draft, round N, final assembly
+    self.round_number = 0        # 0 for pass 1, then each improvement round
+    self.overrun = False         # pass 1 ran past its ceiling, drafting undrafted work items
+    self.replanned = False       # the one re-plan was used (D-48)
+    self.nothing_can_start = False
     self.work_calls = 0          # calls in work and fix stretches so far
     self.requirements_seen = 0   # the last requirement version the register was written from
+    self.findings_seen = 0       # the last finding version the findings list was written from
     self.names_sent: set[str] = set()   # cited names already sent to the model to resolve (once each)
     self.requirements_raised = False
 
   async def go(self) -> str:
-    """Start, plan, work and review in rounds, hand in; the same end on every way out."""
+    """Start, plan, draft, improve in rounds, assemble, hand in; the same end on every way out."""
     try:
       await self._start()
       await self._plan_step()
+      await self._pass_one()
       await self._rounds()
-      await self._last_chance()
+      self.outcome = self.outcome if self.stopped else (self.ending or "nothing left to work")
+      await self._hand_in_best()
+      await self._final_assembly()
       await self._hand_in()
     except Exception as exc:  # pylint: disable=broad-except
       self.outcome = f"error: {type(exc).__name__}: {str(exc)[:300]}"
@@ -166,18 +181,20 @@ class Run:
   # ------------------------------------------------------------------------------------------ start
   async def _start(self) -> None:
     session, settings = self.session, self.settings
-    # 1. The run log and the model layer (which logs every call to it).
+    # 1. The run log, the model layer (which logs every call to it) and the budget.
     self.models = Models(session, run_log=self.run_log)
+    self.budget = Budget(settings, self.models, session)
+    limits = {"usd_limit": self.models.settings.usd_limit, "work_stop_sec": settings.work_stop_sec,
+              "run_end_sec": settings.run_end_sec, "pass1_share": settings.pass1_share,
+              "pass1_overrun": settings.pass1_overrun, "final_calls": settings.final_calls,
+              "item_calls": settings.item_calls, "round_items": settings.round_items}
     await self.run_log.start(log.RunStart(time=now(), task="", harness="v6", model=self.models.settings.model,
-                                          settings={"level": settings.level, "max_calls": settings.max_calls,
-                                                    "context_limit": settings.context_limit,
-                                                    "usd_limit": self.models.settings.usd_limit,
+                                          settings={"level": settings.level, "context_limit": settings.context_limit,
                                                     "prices": vars(self.models.settings.prices),
                                                     "plan_calls": settings.plan_calls,
-                                                    "item_calls": settings.item_calls,
-                                                    "review_calls": settings.review_calls,
-                                                    "reserve_share": settings.reserve_share},
+                                                    "review_calls": settings.review_calls, **limits},
                                           limits=getattr(session, "limits", {}) or {}))
+    await self._log_budget("budgets set", limits=limits)
 
     # 2. Memory, filled by intake (no model calls), and the seeded first plan item.
     self.memory = Memory.open(settings.memory_dir)
@@ -195,8 +212,11 @@ class Run:
     if getattr(session, "mcp_servers", None):
       await self._note("this task offers app tools; they are not available in this build")
 
-    # 4. The fixed opening of every request, one per step kind (its own instructions; the rest the same).
-    overview = make_overview(self.memory, settings.overview_tokens)
+    # 4. The fixed opening of every request, one per step kind (its own instructions; the rest the same). It says
+    #    where the task files really are (PRD-13 item 12: on Dec 10, 4 reads failed on a path that doesn't exist).
+    where = (f"The task's files are in {folder}; the paths below are relative to {session.workdir}. Outputs go in "
+             f"{self.output}.\n\n")
+    overview = where + make_overview(self.memory, settings.overview_tokens)
     packages = await list_packages(session)
     self.openings = {kind: FixedOpening(instructions=instructions(kind, settings.task_mem_dir),
                                         task_instruction=session.instruction, file_overview=overview,
@@ -206,11 +226,14 @@ class Run:
 
   # ------------------------------------------------------------------------------------------ plan step
   async def _plan_step(self) -> None:
-    """The plan, checked by code; sent back once with the reasons; work then starts with the plan as it stands."""
-    # 1. The plan step's stretch, within its calls and its share of the cost.
+    """The plan, checked by code; sent back once with the reasons; pass 1 then starts with the plan as it stands."""
+    # 1. The plan step's stretch, within its calls and its share of the cost; what it adds belongs to pass 1.
+    self.pass_name = "draft"
     item = self.precedence_item
+    pass1_calls = self.budget.pass1_calls()
     stretch = Stretch(mode="plan", phase="plan", label="plan step", max_calls=self.settings.plan_calls,
-                      brief=plan_brief(f"{item.item_id} ({item.text[:60]}...)", templates_text(self.memory)))
+                      brief=plan_brief(f"{item.item_id} ({item.text[:60]}...)", templates_text(self.memory),
+                                       pass1_calls, self.budget.pass1_ceiling_usd(), self.settings.item_calls))
     conversation = [{"role": "user", "content": stretch.brief}]
     builder = ContextBuilder(limit_tokens=self.settings.context_limit)
     await self._stretch(stretch, conversation, builder, self._plan_budget_left)
@@ -219,153 +242,241 @@ class Run:
 
     # 2. The check; once sent back with the reasons if it fails. The send-back always gets its few calls, even when
     #    the plan's share of the budget is spent (on Dec 2 it had none left).
-    report = check_plan(self.memory, await load_spec(self.memory, self.session, self.settings.memory_dir))
+    report = check_plan(self.memory, await self._spec(), pass1_calls, self.settings.item_calls)
     await self._note(f"plan check: {len(report.problems)} problems")
     await self._log_plan("plan step", report)
     if not report.ok:
       self._remember(conversation, {"role": "user", "content": plan_sent_back(report)})
       stretch.max_calls = SEND_BACK_CALLS
-      await self._stretch(stretch, conversation, builder, lambda: True)
-      report = check_plan(self.memory, await load_spec(self.memory, self.session, self.settings.memory_dir))
+      await self._stretch(stretch, conversation, builder, lambda: not self._new_work_stop())
+      report = check_plan(self.memory, await self._spec(), pass1_calls, self.settings.item_calls)
       await self._note(f"plan check after the send-back: {len(report.problems)} problems")
       await self._log_plan("send-back", report)
 
-    # 3. The approach is settled; once the plan passes, code builds the deliverable's skeleton; work starts.
+    # 3. The approach is settled; once the plan passes, code builds the deliverable's skeleton.
     for approach in [i for i in self.memory.plan_items() if i.kind == "plan" and i.status != "done"]:
       self.memory.plan_update(approach.item_id, {"status": "done"})
     if report.ok and not self.stopped:
-      built = await scaffold(await load_spec(self.memory, self.session, self.settings.memory_dir), self.session,
-                             self.memory)
+      built = await scaffold(await self._spec(), self.session, self.memory)
       await self._note(f"scaffold: {len(built.written)} written, {len(built.left)} left")
 
-  # ------------------------------------------------------------------------------------------ work and review
-  async def _rounds(self) -> None:
-    """Work, keep the version, review; again while there is work and budget for it (D-32: the review can't end the
-    run while items are pending, blocked or in progress)."""
-    round_number = 0
-    while True:
-      # 1. The round's work, then its version kept.
-      await self._work(round_number)
-      self.versions.append(await save_version(self.session, self.output, self._versions_dir(), round_number,
-                                              await self._failed_checks()))
-      await self._log_plan(f"round {round_number}")
-      if self.stopped:
+  # ------------------------------------------------------------------------------------------ pass 1
+  async def _pass_one(self) -> None:
+    """Pass 1, the draft (D-59): the plan's items to its ceiling, then the version kept and a review."""
+    if self.stopped:
+      return
+    await self._log_budget("pass 1 start")
+    worked = await self._work_pass("draft", 0)
+    await self._log_budget("pass 1 end", overrun=self.overrun,
+                           note=f"{worked} work calls; ended: {self._new_work_stop() or 'items done or ceiling'}")
+    await self._keep_version(0)
+    await self._log_plan("pass 1")
+    if worked and not self.stopped and not self._new_work_stop():
+      await self._review(0)
+
+  async def _work_pass(self, pass_name: str, round_number: int) -> int:
+    """The items of one pass, one at a time, until none is ready or the budget stops new work; one re-plan when
+    nothing can start (D-48). Gives back the work calls made."""
+    self.pass_name = pass_name
+    before = self.work_calls
+    while not self.stopped:
+      # 1. The budget: new work may go on; past pass 1's ceiling, only drafts of undrafted work items (the overrun).
+      reason = self._new_work_stop()
+      if reason:
+        self.ending = reason
         break
+      only = None
+      if pass_name == "draft" and self.budget.pass1_reached():
+        self.overrun = True
+        only = self._undrafted_items()
+        if self.budget.pass1_reached(overrun=True) or not only:
+          break
 
-      # 2. The review; then every item not done goes into the next round as a fix item.
-      added = await self._review(round_number)
-      if self.stopped:
-        break
-      carried = self._carry_over(round_number + 1)
-
-      # 3. Nothing added and nothing left: handed in as it is (finished when the check passes).
-      if added == 0 and carried == 0:
-        if await self._failed_checks() == 0:
-          self.outcome = "finished"
-          return
-        self.outcome = "work left after review"
-        break
-
-      # 4. Another round, while the work budget lasts.
-      round_number += 1
-      if not self._work_budget_left(round_number):
-        self.outcome = "work budget used"
-        break
-
-    # 5. A limit or the budget ended the rounds: the best version kept is what gets handed in.
-    await self._hand_in_best()
-
-  def _carry_over(self, next_round: int) -> int:
-    """Every work or fix item pending, blocked or in progress becomes a fix item of the next round, pending, so a
-    blocked item gets a fresh stretch, but only once: an item blocked in two rounds stays blocked (PRD-11 item 15;
-    on Dec 10 one stuck item was carried through 58 rounds). Gives back how many were carried."""
-    carried = 0
-    for item in self.memory.plan_items():
-      if item.kind not in ("work", "fix") or item.status not in ("pending", "blocked", "in progress"):
-        continue
-      if item.status == "blocked" and item.carried >= 1:
-        continue
-      changes = {"kind": "fix", "status": "pending", "round": next_round}
-      if item.status == "blocked":
-        changes["carried"] = item.carried + 1
-      self.memory.plan_update(item.item_id, changes)
-      carried += 1
-    return carried
-
-  async def _work(self, round_number: int) -> None:
-    """One plan item at a time, each in its own stretch, until none is ready, finish is accepted, or the budget for
-    this round's work is used."""
-    def budget_left() -> bool:
-      return self._work_budget_left(round_number)
-    while not self.stopped and budget_left():
-      # 1. The next ready item, marked in progress.
-      item = self.memory.next_plan_item()
+      # 2. The next ready item; when none is ready but some still wait, the one re-plan, then the run moves on.
+      item = self.memory.next_plan_item(pass_name, only)
       if item is None:
-        return
-      self.memory.plan_update(item.item_id, {"status": "in progress", "step": self.calls + 1})
-      phase = "fix" if item.kind == "fix" else "work"
-
-      # 2. Its stretch: the item's brief and records, then its own calls.
-      stretch = Stretch(mode="work", phase=phase, label=f"{phase} {item.item_id}: {item.text[:60]}",
-                        brief=work_brief(self.memory, item, phase), max_calls=self.settings.item_calls,
-                        item_id=item.item_id)
-      reason = await self._stretch(stretch, [{"role": "user", "content": stretch.brief}],
-                                   ContextBuilder(limit_tokens=self.settings.context_limit), budget_left,
-                                   round_number)
-
-      # 3. Finish accepted (the deliverable is built and its check is clean): the item is done and the work goes to
-      #    review. An item its stretch left unfinished otherwise is blocked with the reason (unless a run-wide limit
-      #    stopped it), so the queue moves on.
-      if reason == "finished":
-        self.memory.plan_update(item.item_id, {"status": "done", "note": "finish accepted: built and checked"})
-        return
-      if reason == "requirements raised":
-        self.memory.plan_update(item.item_id, {"status": "pending"})
+        waiting = [i for i in self.memory.plan_items() if i.pass_name == pass_name and i.kind in ("work", "fix")
+                   and i.status in ("pending", "in progress") and (only is None or i.item_id in only)]
+        if not waiting:
+          break
+        if self.replanned:
+          self.nothing_can_start = True
+          self.ending = "nothing can start"
+          break
+        await self._replan(waiting, round_number)
         continue
-      after = self.memory.plan_item(item.item_id)
-      if after and after.status not in ("done", "blocked") and not self.stopped:
-        self.memory.plan_update(item.item_id, {"status": "blocked", "note": f"stretch ended: {reason}"})
 
-  async def _review(self, round_number: int) -> int:
-    """A fresh-context review of the output; gives back the number of fix items it added."""
-    # 1. What the review checks against.
-    spec = await load_spec(self.memory, self.session, self.settings.memory_dir)
+      # 3. Its stretch.
+      await self._work_item(item, round_number, minimal=only is not None)
+    return self.work_calls - before
+
+  def _undrafted_items(self) -> set[str]:
+    """Pass 1's draft items, not done, of work items no done draft covers yet."""
+    work_items = self._work_items()
+    drafts = [i for i in self.memory.plan_items() if i.pass_name == "draft" and drafted_work_item(i, work_items)]
+    drafted = {drafted_work_item(i, work_items) for i in drafts if i.status == "done"}
+    return {i.item_id for i in drafts if i.status in ("pending", "in progress")
+            and drafted_work_item(i, work_items) not in drafted}
+
+  def _work_items(self) -> list[str]:
+    return [r[0] for r in self.memory.conn.execute(
+        "SELECT DISTINCT work_item FROM records WHERE kind = 'work_item' AND current = 1 AND work_item != ''")]
+
+  async def _work_item(self, item: PlanItem, round_number: int, minimal: bool = False) -> None:
+    """One item's stretch, to its cap; then done, back to pending (the budget stopped it), or blocked (stopped at
+    its cap or without finishing: D-47, nothing waits on it)."""
+    # 1. Marked in progress, with its cap (an item given none gets the loop's item cap from here).
+    cap = item.cap or item.calls_used + self.settings.item_calls
+    self.memory.plan_update(item.item_id, {"status": "in progress", "step": self.calls + 1, "cap": cap})
+    phase = "fix" if item.kind == "fix" else "work"
+    pass_name = self.pass_name
+
+    # 2. Its stretch: the item's brief and records, then its own calls: what its cap leaves, and never more than the
+    #    item cap in one stretch (the model can change a cap with plan; the loop's item cap still holds).
+    stretch = Stretch(mode="work", phase=phase, label=f"{phase} {item.item_id}: {item.text[:60]}",
+                      brief=work_brief(self.memory, self.memory.plan_item(item.item_id), phase, cap,
+                                       MINIMAL_DRAFT if minimal else ""),
+                      max_calls=max(0, min(cap - item.calls_used, self.settings.item_calls)), item_id=item.item_id)
+    reason = await self._stretch(stretch, [{"role": "user", "content": stretch.brief}],
+                                 ContextBuilder(limit_tokens=self.settings.context_limit),
+                                 lambda: self._may_work(pass_name), round_number)
+
+    # 3. How it ended.
+    if reason == "finished":
+      self.memory.plan_update(item.item_id, {"status": "done", "note": "finish accepted: built and checked"})
+      return
+    after = self.memory.plan_item(item.item_id)
+    if reason == "requirements raised" or (reason == "budget" and after.status not in ("done", "blocked")):
+      self.memory.plan_update(item.item_id, {"status": "pending"})
+      return
+    if not self.stopped and after.status not in ("done", "blocked"):
+      self.memory.plan_update(item.item_id, {"status": "blocked", "note": f"stopped: {reason}"})
+
+  # ------------------------------------------------------------------------------------------ improvement rounds
+  async def _rounds(self) -> None:
+    """Rank the gaps, work the top few, write back, review; while money and time last, gaps remain, and rounds
+    close gaps (D-59, D-60)."""
+    quiet = 0
+    while not self.stopped and not self.ending:
+      # 1. The ranked gaps; none left ends the rounds.
+      gaps = await self._gaps()
+      if not gaps:
+        self.ending = "no gaps left"
+        break
+
+      # 2. The top few become this round's items, each capped; the ranking goes to the run log.
+      self.round_number += 1
+      chosen = gap_items(self.memory, gaps, self.round_number, self.settings.round_items, self.settings.item_calls)
+      await self._log_budget("round start", round_number=self.round_number, gaps=gaps, chosen=chosen)
+
+      # 3. Worked and written back; the version kept; progress counted.
+      worked = await self._work_pass(f"round {self.round_number}", self.round_number)
+      closed = closed_gaps(gaps, self.memory, await self._code_gaps())
+      await self._keep_version(self.round_number)
+      await self._log_plan(f"round {self.round_number}")
+      await self._note(f"round {self.round_number}: {len(chosen)} items, {worked} work calls, {closed} gaps closed")
+      quiet = 0 if closed else quiet + 1
+      if quiet >= self.settings.no_progress_rounds:
+        self.ending = self.ending or "no progress"
+        break
+
+      # 4. A review, after a round that did work (D-49).
+      if worked and not self.stopped and not self._new_work_stop():
+        await self._review(self.round_number)
+
+  async def _code_gaps(self) -> list[Gap]:
+    spec = await self._spec()
     report = await check(spec, self.session, self.memory)
-    listing = await self.session.exec(f"cd {shlex.quote(self.output)} 2>/dev/null && "
-                                      "find . -maxdepth 2 -type f -exec ls -l {} +")
+    return code_gaps(self.memory, spec, report, await blank_parts(spec, self.session))
+
+  async def _gaps(self) -> list[Gap]:
+    """The ranked gaps: code's, with the plan's unfinished and proposed items; items made for gaps now gone closed."""
+    code = await self._code_gaps()
+    close_gone(self.memory, code)
+    return rank_gaps(self.memory, code)
+
+  async def _review(self, round_number: int) -> None:
+    """A fresh-context review of the output; its fix items are proposals ranked with code's gaps next round."""
+    # 1. What the review checks against, with code's ranked gaps.
+    spec = await self._spec()
+    report = await check(spec, self.session, self.memory)
+    listing = await self._listing()
     spec_text = "\n".join(f"- {o.name} ({o.format})" for o in spec.outputs) + (
         "\n- final message" if spec.final_message_required else "")
-    brief = review_brief(self.memory, deliverable_parts(spec), spec_text, report,
-                         (listing.get("output") or "(no output files)")[:4000], round_number)
+    brief = review_brief(self.memory, deliverable_parts(spec), spec_text, report, listing, round_number,
+                         await self._gaps())
 
-    # 2. Its stretch, then the fix items it added.
-    before = self._fix_items(round_number + 1)
+    # 2. Its stretch.
     stretch = Stretch(mode="review", phase="review", label=f"review round {round_number}", brief=brief,
                       max_calls=self.settings.review_calls)
+    before = len(self.memory.plan_items())
     await self._stretch(stretch, [{"role": "user", "content": brief}],
-                        ContextBuilder(limit_tokens=self.settings.context_limit), lambda: True, round_number)
-    added = self._fix_items(round_number + 1) - before
-    await self._note(f"review round {round_number}: {added} fix items")
-    return added
+                        ContextBuilder(limit_tokens=self.settings.context_limit), lambda: not self._new_work_stop(),
+                        round_number)
+    await self._note(f"review round {round_number}: {len(self.memory.plan_items()) - before} fix items")
 
+  async def _replan(self, waiting: list[PlanItem], round_number: int) -> None:
+    """The one re-plan stretch (D-48): the plan step again, told why nothing can start."""
+    self.replanned = True
+    stretch = Stretch(mode="plan", phase="plan", label="re-plan", brief=replan_brief(self.memory, waiting),
+                      max_calls=self.settings.plan_calls)
+    await self._stretch(stretch, [{"role": "user", "content": stretch.brief}],
+                        ContextBuilder(limit_tokens=self.settings.context_limit), lambda: not self._new_work_stop(),
+                        round_number)
+    await self._log_plan("re-plan")
+    await self._note(f"re-plan: {len(waiting)} items could not start")
+
+  # ------------------------------------------------------------------------------------------ final assembly
+  async def _final_assembly(self) -> None:
+    """F calls that only assemble (D-56); when they don't finish, code writes a report section from the records."""
+    self.pass_name = "final assembly"
+    await self._log_budget("final assembly", note=f"new work ended: {self.outcome}")
+    finished = False
+    if not self.stopped and not self.budget.final_stop():
+      # 1. Its brief: the deliverable as it is, the results recorded, what was never done.
+      spec = await self._spec()
+      report = await check(spec, self.session, self.memory)
+      brief = final_brief(self.memory, self.settings.final_calls, await self._listing(), report,
+                          await blank_parts(spec, self.session))
+
+      # 2. Its stretch, in final mode (no plan changes; finish always accepted).
+      stretch = Stretch(mode="final", phase="final assembly", label="final assembly", brief=brief,
+                        max_calls=self.settings.final_calls)
+      reason = await self._stretch(stretch, [{"role": "user", "content": brief}],
+                                   ContextBuilder(limit_tokens=self.settings.context_limit),
+                                   lambda: not self.budget.final_stop(), self.round_number)
+      finished = reason == "finished"
+
+    # 3. The code fallback.
+    if not finished:
+      result = await write_fallback_section(await self._spec(), self.memory, self.session)
+      self.fallback_section = "" if result.file else result.section
+      await self._log_budget("fallback", note=f"section written to {result.file or 'the final message'}"
+                             + (f"; {result.note}" if result.note else ""))
+      await self._note(f"final assembly did not finish: code wrote a report section ({result.file or 'final message'})")
+
+  # ------------------------------------------------------------------------------------------ one stretch
   async def _stretch(self, stretch: Stretch, conversation: list[dict[str, Any]], builder: ContextBuilder,
                      budget_left: Any, round_number: int = 0) -> str:
     """Calls until the stretch ends; gives back why it ended."""
-    self.layer.set_stretch(stretch.mode, round_number)
-    self.now = {"stretch": stretch.label, "round": round_number}
+    self.layer.set_stretch(stretch.mode, round_number, self.pass_name)
+    self.now = {"stretch": stretch.label, "round": round_number, "pass": self.pass_name}
     calls, nudges = 0, 0
     while True:
-      # 1. The run-wide limits, the stretch's cap and its budget.
-      if self._run_limit_reached():
+      # 1. A call that got no answer, the stretch's cap, and its budget.
+      if self.stopped:
         return "run limit"
       if calls >= stretch.max_calls:
         return "call cap"
       if not budget_left():
         return "budget"
 
-      # 2. One call.
+      # 2. One call, counted against the item.
       reply, call_id = await self._call(conversation, builder, stretch)
       calls += 1
+      if stretch.item_id:
+        item = self.memory.plan_item(stretch.item_id)
+        self.memory.plan_update(stretch.item_id, {"calls_used": item.calls_used + 1})
       if reply is None:
         return "run limit"
       self._remember(conversation, reply.message)
@@ -404,13 +515,14 @@ class Run:
       return False
     self.requirements_raised = True
 
-    # 2. The item that records the requirements, or a new one, at the top.
+    # 2. The item that records the requirements, or a new one in this pass, at the top.
     item = next((i for i in self.memory.plan_items() if i.kind in ("work", "fix") and i.status != "done"
                  and any("requirement" in str(o).lower() for o in i.outputs)), None)
     if item is None:
-      item = self.memory.plan(PlanChange("add", fields=dict(REQUIREMENTS_ITEM)))
-    self.memory.plan_update(item.item_id, {"priority": REQUIREMENTS_PRIORITY, "status": "pending"
-                                           if item.item_id != stretch.item_id else "in progress"})
+      item = self.memory.plan(PlanChange("add", fields={**REQUIREMENTS_ITEM, "pass_name": self.pass_name,
+                                                        "cap": self.settings.item_calls}))
+    self.memory.plan_update(item.item_id, {"priority": REQUIREMENTS_PRIORITY, "pass_name": self.pass_name,
+                                           "status": "pending" if item.item_id != stretch.item_id else "in progress"})
 
     # 3. The model is told; another item's stretch ends so the requirements item runs next.
     self._remember(conversation, {"role": "user", "content": REQUIREMENTS_NUDGE.format(calls=self.work_calls,
@@ -418,50 +530,52 @@ class Run:
     return item.item_id != stretch.item_id
 
   # ------------------------------------------------------------------------------------------ budgets
-  def _run_limit_reached(self) -> bool:
-    """The run-wide limits: calls and time (the cost limit is the model layer's, seen when a call gets no answer)."""
-    if self.stopped:
-      return True
-    left = self.session.time_left()
-    if self.calls >= self.settings.max_calls:
-      self.stopped, self.outcome = True, "call limit"
-    elif left is not None and left < self.settings.reserve_sec:
-      self.stopped, self.outcome = True, "time limit"
-    return self.stopped
+  def _new_work_stop(self) -> str:
+    """Why new work must stop now (time limit, cost limit), or "" (loop/budget.py)."""
+    return self.budget.new_work_stop(self.calls)
 
-  def _share_left(self, call_share: float, cost_share: float) -> bool:
-    """True while the calls and the cost spent are under these shares of their limits."""
-    limit = self.models.settings.usd_limit
-    if self.calls >= self.settings.max_calls * call_share:
+  def _may_work(self, pass_name: str) -> bool:
+    """New work may go on, and in pass 1 its ceiling (with the overrun, once in it) is not spent."""
+    if self._new_work_stop():
       return False
-    return not limit or self.models.dollars_spent() < limit * cost_share
+    return pass_name != "draft" or not self.budget.pass1_reached(overrun=self.overrun)
 
   def _plan_budget_left(self) -> bool:
     limit = self.models.settings.usd_limit
+    if self._new_work_stop():
+      return False
     return not limit or self.models.dollars_spent() < limit * self.settings.plan_share
 
-  def _work_budget_left(self, round_number: int) -> bool:
-    """The first pass keeps the reserve back; fix work keeps one review's calls and half the reserve back."""
-    reserve = self.settings.reserve_share
-    if round_number == 0:
-      return self._share_left(1 - reserve, 1 - reserve)
-    calls_share = (self.settings.max_calls - self.settings.review_calls) / self.settings.max_calls
-    return self._share_left(calls_share, 1 - reserve / 2)
+  async def _log_budget(self, event: str, round_number: int = 0, gaps: list[Gap] | None = None,
+                        chosen: list[PlanItem] | None = None, overrun: bool = False, note: str = "",
+                        limits: dict[str, Any] | None = None) -> None:
+    """One budget record in the run log: where the money and time stand, and for a round its gaps and items."""
+    state = self.budget.state(self.calls)
+    await self.run_log.budget(log.BudgetRecord(
+        event=event, calls=self.calls, usd_used=state.usd_spent, usd_left=state.usd_left,
+        minutes_used=state.minutes_used, minutes_left=state.minutes_left,
+        pass1_ceiling_usd=round(self.budget.pass1_ceiling_usd(), 4), round=round_number, limits=limits or {},
+        overrun=overrun, note=note,
+        gaps=[{"kind": g.kind, "item_id": g.item_id, "work_item": g.work_item, "why": g.why} for g in gaps or []],
+        chosen=[{"item_id": i.item_id, "cap": i.cap, "gap": i.gap} for i in chosen or []]))
 
   # ------------------------------------------------------------------------------------------ one call
   async def _call(self, conversation: list[dict[str, Any]], builder: ContextBuilder, stretch: Stretch) -> tuple[Any, str]:
     """Builds the request, logs the build, calls the model; None when the call gave no answer (a limit or error)."""
-    # 1. The request, with the current state and summary last.
-    views = self.memory.write_views({"calls": self.calls, "max_calls": self.settings.max_calls,
-                                     "usd_spent": round(self.models.dollars_spent(), 2),
-                                     "usd_limit": self.models.settings.usd_limit,
-                                     "minutes_left": round((self.session.time_left() or 0) / 60), "now": self.now})
+    # 1. The request, with the current state and summary last; state.json shows the budget (D-58): the item's cap
+    #    and calls left, the pass, and what is left of pass 1, the money and the time.
+    state = self.budget.state(self.calls)
+    item = self.memory.plan_item(stretch.item_id) if stretch.item_id else None
+    left = max(0, item.cap - item.calls_used) if item else 0
+    views = self.memory.write_views({**dataclasses.asdict(state), "pass": self.pass_name,
+                                     "item": {"id": item.item_id, "cap": item.cap, "calls_left": left} if item else {},
+                                     "now": self.now})
     with open(views.state_path, encoding="utf8") as f:
-      state = f.read()
+      state_text = f.read()
     with open(views.summary_path, encoding="utf8") as f:
       summary = f.read()
-    built = builder.build(self.openings["work" if stretch.mode == "work" else stretch.mode], conversation, state,
-                          summary)
+    opening = self.openings["work" if stretch.mode in ("work", "final") else stretch.mode]
+    built = builder.build(opening, conversation, state_text, summary)
     call_id = str(uuid.uuid4())
     await self.run_log.context_build(log.ContextBuild(
         call_id=call_id, size_tokens=built.size_tokens, limit_tokens=self.settings.context_limit,
@@ -471,12 +585,16 @@ class Run:
     self.calls += 1
     reply = await self.models.call(ModelRequest(built.instructions, built.messages, stretch.label, stretch.phase,
                                                 self.settings.level, built.tools, call_id=call_id,
-                                                plan_item=stretch.item_id, round=self.now.get("round", 0)))
+                                                plan_item=stretch.item_id, round=self.now.get("round", 0),
+                                                pass_name=self.pass_name, item_calls_left=left,
+                                                pass1_usd_left=state.pass1_usd_left, usd_left=state.usd_left,
+                                                minutes_left=state.minutes_left))
     if not reply.ok:
       self.stopped = True
       self.outcome = OUTCOMES.get(reply.no_answer, f"error: {reply.no_answer}")
       return None, call_id
     return reply, call_id
+
 
   async def _run_tools(self, conversation: list[dict[str, Any]], reply: Any, call_id: str) -> bool:
     """Runs each tool call; logs each to the run log; True when finish was accepted."""
@@ -499,6 +617,7 @@ class Run:
         finished = True
         self.final_message = result.final_message or self.final_message
     await self._register_if_changed()
+    await self._findings_if_changed()
     if self.layer.ctx.mode == "work":
       await self._resolve_cited_names()
     return finished
@@ -508,16 +627,18 @@ class Run:
     # 1. The names no reference resolves yet, and not sent before.
     names = [(n, c) for n, c in resolve.pending_names(self.memory) if resolve.same(n) not in self.names_sent]
     names = names[:resolve.MAX_NAMES]
-    if not names or self._run_limit_reached():
+    if not names or self.stopped:
       return
     self.names_sent |= {resolve.same(n) for n, _ in names}
 
     # 2. One call, with no tools; the answer checked and stored.
+    if self._new_work_stop():
+      return
     self.calls += 1
     reply = await self.models.call(ModelRequest(
         resolve.INSTRUCTIONS, [{"role": "user", "content": resolve.request_text(names, resolve.file_list(self.memory))}],
         f"resolve {len(names)} cited names", "resolve", self.settings.level, [], call_id=str(uuid.uuid4()),
-        round=self.now.get("round", 0)))
+        round=self.now.get("round", 0), pass_name=self.pass_name))
     if not reply.ok:
       self.stopped = True
       self.outcome = OUTCOMES.get(reply.no_answer, f"error: {reply.no_answer}")
@@ -531,11 +652,21 @@ class Run:
     if latest == self.requirements_seen:
       return
     self.requirements_seen = latest
-    result = await write_register(await load_spec(self.memory, self.session, self.settings.memory_dir), self.memory,
-                                  self.session)
+    result = await write_register(await self._spec(), self.memory, self.session)
     if result.file:
       await self._note(f"register: {result.rows} rows written to {result.file}, {result.left_out} left out"
                        + (f"; {result.note}" if result.note else ""))
+
+  async def _findings_if_changed(self) -> None:
+    """The findings list rewritten from the records when the findings changed since it was last written (D-52)."""
+    latest = self.memory.conn.execute("SELECT COALESCE(MAX(row), 0) FROM records WHERE kind = 'finding'").fetchone()[0]
+    if latest == self.findings_seen:
+      return
+    self.findings_seen = latest
+    result = await write_findings(await self._spec(), self.memory, self.session)
+    if result.file:
+      await self._note(f"findings: {result.rows} rows written to {result.file}" + (f"; {result.note}" if result.note
+                                                                                  else ""))
 
   def _remember(self, conversation: list[dict[str, Any]], message: dict[str, Any]) -> None:
     """Adds a message to the stretch's conversation and to messages.jsonl in memory's folder."""
@@ -544,16 +675,11 @@ class Run:
     with open(os.path.join(self.settings.memory_dir, "messages.jsonl"), "a", encoding="utf8") as f:
       f.write(json.dumps(message, default=str) + "\n")
 
-  async def _work_left(self) -> bool:
-    """True when a work or fix item is still pending or in progress, or the deliverable check still fails."""
-    pending = [i for i in self.memory.plan_items() if i.kind in ("work", "fix")
-               and i.status in ("pending", "in progress")]
-    return bool(pending) or await self._failed_checks() > 0
 
   async def _log_plan(self, event: str, report: Any = None) -> None:
     """One plan record in the run log: the check's result, the counts, and (dev runs) the approach and items."""
     if report is None:
-      report = check_plan(self.memory, await load_spec(self.memory, self.session, self.settings.memory_dir))
+      report = check_plan(self.memory, await self._spec(), self.budget.pass1_calls(), self.settings.item_calls)
     items = self.memory.plan_items()
     counts: dict[str, int] = {}
     for item in items:
@@ -563,17 +689,19 @@ class Run:
                                            counts=counts, problems=list(report.problems), approach=approach,
                                            items=[dataclasses.asdict(i) for i in items if i.kind != "plan"]))
 
+
   # ------------------------------------------------------------------------------------------ versions
   def _versions_dir(self) -> str:
     return f"{self.settings.task_mem_dir.rstrip('/')}/versions"
 
-  def _fix_items(self, round_number: int) -> int:
-    return sum(1 for i in self.memory.plan_items() if i.kind == "fix" and i.round == round_number)
+  async def _keep_version(self, round_number: int) -> None:
+    """The output folder kept after pass 1 (round 0) and each round, with its failed checks."""
+    self.versions.append(await save_version(self.session, self.output, self._versions_dir(), round_number,
+                                            await self._failed_checks()))
 
   async def _failed_checks(self) -> int:
     """Deliverable problems plus failed hard requirements, as the output stands now."""
-    report = await check(await load_spec(self.memory, self.session, self.settings.memory_dir), self.session,
-                         self.memory)
+    report = await check(await self._spec(), self.session, self.memory)
     failed = self.memory.conn.execute("SELECT COUNT(*) FROM records WHERE kind = 'requirement' AND current = 1 AND "
                                       "status = 'failed' AND json_extract(fields, '$.hard') = 1").fetchone()[0]
     return len(report.problems) + failed
@@ -588,34 +716,27 @@ class Run:
       await self._note(f"handed in round {best.round}'s version ({best.failed} failed checks, against "
                        f"{current.failed})")
 
-  # ------------------------------------------------------------------------------------------ the end
-  async def _deliverables_exist(self) -> bool:
-    spec = await load_spec(self.memory, self.session, self.settings.memory_dir)
-    await check(spec, self.session, self.memory)
-    return any(d.status in ("built", "checked") for d in self.memory.deliverables())
 
-  async def _last_chance(self) -> None:
-    """One final call when a limit (not cost) stopped the work and no deliverable exists; its tool calls are run."""
-    if self.outcome not in ("call limit", "time limit", "work budget used", "work left after review"):
-      return
-    left = self.session.time_left()
-    if (left is not None and left < 120) or await self._deliverables_exist():
-      return
-    stretch = Stretch(mode="work", phase="work", label="last chance", brief=LAST_CHANCE, max_calls=1)
-    conversation = [{"role": "user", "content": LAST_CHANCE}]
-    self.layer.set_stretch("work", 0)
-    reply, call_id = await self._call(conversation, ContextBuilder(limit_tokens=self.settings.context_limit), stretch)
-    if reply is not None and reply.tool_calls:
-      self._remember(conversation, reply.message)
-      await self._run_tools(conversation, reply, call_id)
+  # ------------------------------------------------------------------------------------------ the end
+  async def _spec(self) -> Any:
+    return await load_spec(self.memory, self.session, self.settings.memory_dir)
+
+  async def _listing(self) -> str:
+    """The output folder's files, as ls shows them."""
+    listing = await self.session.exec(f"cd {shlex.quote(self.output)} 2>/dev/null && "
+                                      "find . -maxdepth 2 -type f -exec ls -l {} +")
+    return (listing.get("output") or "(no output files)")[:4000]
 
   async def _hand_in(self) -> None:
-    """Zips rebuilt from their members, the deliverables checked, and the final message set."""
-    spec = await load_spec(self.memory, self.session, self.settings.memory_dir)
+    """The register and findings from the records, zips rebuilt, the deliverables checked, the final message set."""
+    spec = await self._spec()
     written = await write_register(spec, self.memory, self.session)
     if written.file:
       await self._note(f"hand-in register: {written.rows} rows, {written.left_out} left out"
                        + (f"; {written.note}" if written.note else ""))
+    findings = await write_findings(spec, self.memory, self.session)
+    if findings.file:
+      await self._note(f"hand-in findings: {findings.rows} rows" + (f"; {findings.note}" if findings.note else ""))
     packed = await package(spec, self.session)
     report = await check(spec, self.session, self.memory)
     problems = "; ".join(f"{p.output}: {p.kind}" for p in report.problems[:10]) or "none"
@@ -623,6 +744,8 @@ class Run:
     if not self.final_message:
       statuses = ", ".join(f"{d.name} ({d.status})" for d in self.memory.deliverables()) or "none recorded"
       self.final_message = f"The run ended ({self.outcome}). Deliverables: {statuses}."
+    if self.fallback_section:
+      self.final_message = f"{self.final_message}\n\n{self.fallback_section}"
     self.session.final_message = self.final_message
 
   async def _end(self) -> None:

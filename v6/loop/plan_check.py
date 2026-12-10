@@ -28,7 +28,10 @@ The plan passes when:
      requirements are recorded by group: some recording item (its outputs name
      requirements) covers each of design criteria, project documents, methods and governance, and cost basis when the
      deliverable prices anything (a part or column naming cost, usd, price or rate). The register itself is written
-     by code from the records, so no item has to build it.
+     by code from the records, so no item has to build it;
+  7. pass 1 drafts every work item (D-54, D-59): each recorded work item has a draft item (one of pass 1's items
+     that serves that work item and no other); every pass 1 item has a cap of 1 to 15 calls, and the caps add up to
+     no more than pass 1's ceiling in calls, when the run has a money limit.
 
 Decisions:
   - Names are matched loosely (case and spacing ignored; a part matches its full name "file/sheet" or the sheet or
@@ -57,6 +60,7 @@ RECORDING_GROUPS = {"design criteria": ("design criteria", "criteria", "codes", 
                     "governance": ("governance", "precedence")}
 PRICING_WORDS = ("cost", "usd", "price", "rate")
 ALWAYS_THERE = ("task instruction", "instruction", "task files", "templates", "file overview")
+MAX_CAP = 15   # an item's calls at most (the loop's item cap)
 
 
 def norm(text: object) -> str:
@@ -103,8 +107,9 @@ def matches(need: str, made: str) -> bool:
   return bool(need) and bool(made) and (need in made or made in need)
 
 
-def check_plan(memory: Memory, spec: DeliverableSpec) -> PlanCheckReport:
-  """The plan against the five rules above; the reasons it fails, in words for the model."""
+def check_plan(memory: Memory, spec: DeliverableSpec, pass1_calls: int = 0, max_cap: int = MAX_CAP) -> PlanCheckReport:
+  """The plan against the rules above; the reasons it fails, in words for the model. pass1_calls: pass 1's ceiling
+  in calls (0: none known, so the caps' sum isn't checked)."""
   items = memory.plan_items()
   work = [i for i in items if i.kind in ("work", "fix")]
   work_items = [r[0] for r in memory.conn.execute(
@@ -138,7 +143,42 @@ def check_plan(memory: Memory, spec: DeliverableSpec) -> PlanCheckReport:
   report.problems += design_before_requirements(work, work_items)
   if any(o.register is not None for o in spec.outputs):
     report.problems += missing_recording_groups(spec, work)
+
+  # 7. Pass 1 drafts every work item, within its caps and its ceiling.
+  report.problems += draft_problems(work, work_items, pass1_calls, max_cap)
   return report
+
+
+def drafted_work_item(item: PlanItem, work_items: list[str]) -> str:
+  """The one work item the item serves, or "" when it serves none or several."""
+  served = [w for w in work_items if serves_work_item(item, w)]
+  return served[0] if len(served) == 1 else ""
+
+
+def draft_problems(work: list[PlanItem], work_items: list[str], pass1_calls: int, max_cap: int) -> list[str]:
+  """Rule 7: a draft item per work item, a cap on every pass 1 item, and the caps within pass 1's ceiling."""
+  drafts = [i for i in work if i.pass_name == "draft"]
+  problems = []
+  # 1. A draft item for every work item, serving it alone.
+  drafted = {drafted_work_item(i, work_items) for i in drafts}
+  undrafted = [w for w in work_items if w not in drafted]
+  if undrafted:
+    problems.append("pass 1 drafts every work item: add one item per work item that gives it a quick, complete "
+                    "answer with real values in the deliverable (serving that work item only), for: "
+                    + ", ".join(undrafted))
+
+  # 2. Every pass 1 item capped, within the item cap.
+  for item in drafts:
+    if not 1 <= item.cap <= max_cap:
+      problems.append(f"{item.item_id} needs a cap: its calls at most, from 1 to {max_cap} (plan action=update, "
+                      "fields cap)")
+
+  # 3. The caps within pass 1's ceiling.
+  total = sum(i.cap for i in drafts)
+  if pass1_calls and total > pass1_calls:
+    problems.append(f"pass 1's caps add up to {total} calls, over its ceiling of about {pass1_calls} calls: lower "
+                    "them (a draft is quick; improvement rounds refine it)")
+  return problems
 
 
 def missing_recording_groups(spec: DeliverableSpec, work: list[PlanItem]) -> list[str]:

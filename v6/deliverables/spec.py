@@ -30,7 +30,7 @@ import os
 from typing import Any
 
 from ..memory.memory import Memory
-from .entities import DeliverableSpec, OutputSpec, RegisterSpec, SheetSpec, TemplateFile
+from .entities import DeliverableSpec, FindingsSpec, OutputSpec, RegisterSpec, SheetSpec, TemplateFile
 
 FINAL_MESSAGE = "final message"
 
@@ -78,6 +78,7 @@ async def load_spec(memory: Memory, session: Any, workspace: str) -> Deliverable
     live = expected.get("live_formulas") or {}
     keys = expected.get("rows") or {}
     register = expected.get("register")
+    findings = expected.get("findings")
     output = OutputSpec(name=entry.name, format=entry.format, template=expected.get("template", ""),
                         columns=list(expected.get("columns") or []), sections=list(expected.get("sections") or []),
                         members=list(expected.get("members") or []),
@@ -90,6 +91,9 @@ async def load_spec(memory: Memory, session: Any, workspace: str) -> Deliverable
       output.register = RegisterSpec(file=register.get("file") or entry.name, sheet=register.get("sheet", ""),
                                      columns=list(register.get("columns") or []), min_share=register.get("min_share"),
                                      counts_against=register.get("counts_against", ""))
+    if isinstance(findings, dict):
+      output.findings = FindingsSpec(file=findings.get("file") or entry.name, sheet=findings.get("sheet", ""),
+                                     columns=list(findings.get("columns") or []))
 
     # 2. The template's sheets, where the entry names one.
     if output.template and output.format in ("xlsx", "xlsm"):

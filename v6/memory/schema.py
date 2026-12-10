@@ -43,7 +43,8 @@ CREATE TABLE IF NOT EXISTS records (row INTEGER PRIMARY KEY, id TEXT, kind TEXT,
 CREATE INDEX IF NOT EXISTS records_by_id ON records (id, current);
 CREATE TABLE IF NOT EXISTS plan_items (id TEXT PRIMARY KEY, seq INTEGER, text TEXT, status TEXT, priority INTEGER,
   depends_on TEXT, work_item TEXT, note TEXT, kind TEXT, serves TEXT, steps TEXT, inputs TEXT, outputs TEXT,
-  criteria TEXT, round INTEGER, step INTEGER, carried INTEGER);
+  criteria TEXT, round INTEGER, step INTEGER, carried INTEGER, pass_name TEXT, cap INTEGER, calls_used INTEGER,
+  gap TEXT);
 CREATE TABLE IF NOT EXISTS errors (id INTEGER PRIMARY KEY, step INTEGER, tool TEXT, key TEXT, message TEXT,
   status TEXT, resolution TEXT);
 CREATE TABLE IF NOT EXISTS actions (id INTEGER PRIMARY KEY, step INTEGER, call_id TEXT, tool TEXT, inputs_short TEXT,
@@ -77,7 +78,8 @@ SCHEMA_TEXT = """Memory database (read-only SQL through the query tool):
   (id, version, work_item, status, source_document, source_page, clause, quote, quote_checked, fields JSON);
   records(...) holds every version (current = 1 on the latest)
 - plan_items(id, kind (plan, work, review, fix), text (the goal; the approach for kind plan), status, priority,
-  depends_on JSON, work_item, serves JSON, steps JSON, inputs JSON, outputs JSON, criteria JSON, round, step, note)
+  depends_on JSON, work_item, serves JSON, steps JSON, inputs JSON, outputs JSON, criteria JSON, round, step, note,
+  pass_name (draft, round N), cap, calls_used, gap)
 - errors(id, step, tool, key, message, status, resolution); actions(id, step, call_id, tool, inputs_short, outcome,
   artifact_path, duration_s); app_actions(id, app, action, target, content_short, step, result)
 - deliverables(name, format, expected JSON, status, check_result)

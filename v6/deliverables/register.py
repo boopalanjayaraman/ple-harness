@@ -43,7 +43,7 @@ import shlex
 from typing import Any
 
 from ..memory.memory import Memory
-from .entities import DeliverableSpec, RegisterResult, RegisterSpec
+from .entities import DeliverableSpec, FindingsSpec, RegisterResult, RegisterSpec
 
 FIELDS = {
     "id": ("reqid", "requirementid", "id", "ref", "refid", "no", "number"),
@@ -137,12 +137,13 @@ def limits_text(limits: dict) -> str:
   return f"at most {high}" if high not in (None, "") else ""
 
 
-def cells(columns: list[str], row: dict[str, str]) -> list[str]:
-  """A row's values under the given column names (blank where a name means nothing known)."""
+def cells(columns: list[str], row: dict[str, str], fields: dict[str, tuple[str, ...]] = FIELDS) -> list[str]:
+  """A row's values under the given column names (blank where a name means nothing known); fields maps each value
+  to the column names that take it (the register's by default; the findings list has its own)."""
   names = {same_name(c) for c in columns}
   out = []
   for column in columns:
-    field = next((f for f, keys in FIELDS.items() if same_name(column) in keys), None)
+    field = next((f for f, keys in fields.items() if same_name(column) in keys), None)
     value = row.get(field, "") if field else ""
     if field == "value" and row.get("unit") and not names & set(FIELDS["unit"]):
       value = f"{value} {row['unit']}".strip()
@@ -150,23 +151,25 @@ def cells(columns: list[str], row: dict[str, str]) -> list[str]:
   return out
 
 
-def csv_text(columns: list[str], rows: list[dict[str, str]]) -> bytes:
+def csv_text(columns: list[str], rows: list[dict[str, str]], fields: dict[str, tuple[str, ...]] = FIELDS) -> bytes:
   out = io.StringIO()
   writer = csv.writer(out)
   writer.writerow(columns)
-  writer.writerows(cells(columns, r) for r in rows)
+  writer.writerows(cells(columns, r, fields) for r in rows)
   return out.getvalue().encode("utf-8")
 
 
-async def workbook_bytes(register: RegisterSpec, rows: list[dict[str, str]], session: Any) -> tuple[bytes, list[str]]:
-  """The workbook with its register sheet rewritten below the header."""
+async def workbook_bytes(register: RegisterSpec | FindingsSpec, rows: list[dict[str, str]], session: Any,
+                         fields: dict[str, tuple[str, ...]] = FIELDS,
+                         default_sheet: str = "Register") -> tuple[bytes, list[str]]:
+  """The workbook with its register (or findings) sheet rewritten below the header."""
   import openpyxl  # pylint: disable=import-outside-toplevel
   # 1. The workbook as it is, or a new one.
   try:
     book = openpyxl.load_workbook(io.BytesIO(await session.read_file(register.file)))
   except Exception:  # pylint: disable=broad-except
     book = openpyxl.Workbook()
-    book.active.title = register.sheet or "Register"
+    book.active.title = register.sheet or default_sheet
   sheet_name = register.sheet or book.sheetnames[0]
   sheet = book[sheet_name] if sheet_name in book.sheetnames else book.create_sheet(sheet_name)
 
@@ -179,13 +182,13 @@ async def workbook_bytes(register: RegisterSpec, rows: list[dict[str, str]], ses
   if sheet.max_row > 1:
     sheet.delete_rows(2, sheet.max_row - 1)
   for row in rows:
-    sheet.append(cells([str(h) for h in header], row))
+    sheet.append(cells([str(h) for h in header], row, fields))
   out = io.BytesIO()
   book.save(out)
   return out.getvalue(), [str(h) for h in header]
 
 
-async def unpack_if_zipped(spec: DeliverableSpec, register: RegisterSpec, session: Any) -> None:
+async def unpack_if_zipped(spec: DeliverableSpec, register: RegisterSpec | FindingsSpec, session: Any) -> None:
   """When the register's file is not there but a zip beside it holds it, the zip's members are taken out beside it
   (only those not there already; the check runs in the task's container)."""
   for output in spec.outputs:

@@ -17,8 +17,12 @@
 Decisions:
   - An item carries its kind (plan for the approach, work, fix), the goal, what it serves, its steps with their
     tools, inputs, outputs, dependencies and acceptance criteria (the v6 design's plan step).
-  - In the review, every added item is a fix item at the top of the plan (above every work item and the precedence
-    item; open errors and failed hard requirements still come first), tagged with the next fix round.
+  - Code sets an added item's pass: in the plan step and pass 1 it belongs to pass 1 ("draft"); in a review or an
+    improvement round it is only proposed (no pass), and is ranked with code's gaps for the next round (PRD-13).
+  - In the review, every added item is a fix item, tagged with the next round, naming its gap ("kind: why").
+  - Done means in the deliverable (D-57): an item can't be marked done while a part of the deliverable it serves is
+    blank; it stays in progress, and the model is told which parts. The final message is left out (final assembly
+    writes it).
   - In a work stretch, every change runs the plan check again and its problems come back as a note, not a failure:
     the model is told, and the work goes on.
 """
@@ -29,8 +33,9 @@ from typing import Any
 
 from .entities import ToolContext, ToolOutput, ToolSpec
 
+from ..deliverables.blank_parts import blank_parts
 from ..deliverables.spec import load_spec
-from ..loop.plan_check import check_plan
+from ..loop.plan_check import FINAL_MESSAGE, check_plan, deliverable_parts, serves_part
 from ..memory.entities import PlanChange
 
 FIX_PRIORITY = 500   # a fix item from the review: above work items (0-100), below open errors and failed hard rules
@@ -39,7 +44,8 @@ SPEC = ToolSpec(name="plan", description="Add, update, reorder or block a plan i
                 fields={"action": ("string", "add, update, reorder, block"), "id": ("string", ""),
                         "fields": ("object", "kind (plan, work, fix), text (the goal; the approach for kind plan), "
                                              "serves, steps, inputs, outputs, depends_on, criteria, priority, "
-                                             "status, work_item, note")},
+                                             "cap (calls at most, 1 to 15), status, work_item, note, gap (a fix "
+                                             "item's \"kind: why\")")},
                 required=["action"])
 
 
@@ -49,18 +55,45 @@ async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
     return ToolOutput(text="", ok=False, error="errors are not plan items: an error closes by itself when the step "
                       "that failed succeeds", error_key="plan")
 
-  # 2. The change; in the review, an added item is a fix item at the top, in the next round.
+  # 2. The change: an added item's pass is code's (pass 1's, or only proposed); in the review, a fix item.
   fields = dict(args.get("fields") or {})
+  fields.pop("pass_name", None)
+  fields.pop("calls_used", None)
+  if args["action"] == "add":
+    fields["pass_name"] = ctx.pass_name if ctx.pass_name == "draft" and ctx.mode != "review" else ""
   if ctx.mode == "review" and args["action"] == "add":
     fields.update(kind="fix", priority=FIX_PRIORITY, round=ctx.round + 1)
+
+  # 3. Done only when the parts it serves are no longer blank (D-57).
+  blank = []
+  if args["action"] == "update" and fields.get("status") == "done" and ctx.mode != "review":
+    blank = await blank_served(ctx, str(args.get("id") or ""))
+    if blank:
+      fields.update(status="in progress", note=f"not done: still blank: {', '.join(blank)}")
   item = ctx.memory.plan(PlanChange(action=str(args["action"]), item_id=str(args.get("id") or ""), fields=fields))
   ready = ctx.memory.next_plan_item()
   text = f"{item.item_id} [{item.kind}, {item.status}, priority {item.priority}] {item.text}"
+  if blank:
+    text += (f"\nnot marked done: these parts it serves are still blank: {', '.join(blank)}; write its results into "
+             "the deliverable, then mark it done")
   text += f"\nnext ready: {ready.item_id}: {ready.text}" if ready else "\nnext ready: none"
 
-  # 3. In a work stretch, the plan check again, as a note.
+  # 4. In a work stretch, the plan check again, as a note.
   if ctx.mode == "work":
     report = check_plan(ctx.memory, await load_spec(ctx.memory, ctx.session, ctx.workspace))
     if not report.ok:
       text += "\nplan check: " + "; ".join(report.problems[:5])
   return ToolOutput(text=text, error_key="plan")   # a good plan call closes an earlier refused one
+
+
+async def blank_served(ctx: ToolContext, item_id: str) -> list[str]:
+  """The deliverable parts the item serves that are still blank (the final message left out)."""
+  item = ctx.memory.plan_item(item_id)
+  if item is None:
+    return []
+  spec = await load_spec(ctx.memory, ctx.session, ctx.workspace)
+  served = [p for p in deliverable_parts(spec) if p != FINAL_MESSAGE and serves_part(item, p)]
+  if not served:
+    return []
+  blank = set(await blank_parts(spec, ctx.session))
+  return [p for p in served if p in blank]

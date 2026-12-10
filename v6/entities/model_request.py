@@ -33,7 +33,13 @@ class ModelRequest:
   tool_choice: str = ""             # "none": the tools stay listed, but the model must answer in words (wrap-up)
   call_id: str = ""                 # the run log's id for this call, made by the loop (links context builds and tools)
   plan_item: str = ""               # the plan item the call's stretch works on, for the run log
-  round: int = 0                    # the fix round, for the run log
+  round: int = 0                    # the improvement round (0 for pass 1), for the run log
+  # The budget as the call saw it, for the run log (PRD-9, PRD-13):
+  pass_name: str = ""               # draft, round N, final assembly
+  item_calls_left: int = 0          # the item's calls left before this call (0 outside an item)
+  pass1_usd_left: float = 0.0       # what was left of pass 1's ceiling
+  usd_left: float = 0.0             # money left for new work
+  minutes_left: float = 0.0         # minutes until new work stops
 
   def check(self) -> None:
     """Raises ValueError for a request the model layer must not send. Every call states its thinking level."""
