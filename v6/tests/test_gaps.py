@@ -25,7 +25,8 @@ from types import SimpleNamespace
 import openpyxl
 
 from v6.deliverables.blank_parts import blank_parts
-from v6.deliverables.entities import CheckProblem, CheckReport, DeliverableSpec, FindingsSpec, OutputSpec, SheetSpec
+from v6.deliverables.entities import (CheckProblem, CheckReport, DeliverableSpec, FindingsSpec, OutputSpec,
+                                      RegisterSpec, SheetSpec)
 from v6.deliverables.fallback_report import write_fallback_section
 from v6.deliverables.findings import write_findings
 from v6.entities import LoopSettings
@@ -180,6 +181,27 @@ class GapsTest(unittest.TestCase):
     self.memory.plan_update(made.item_id, {"carried": 1})
     self.assertEqual(rank_gaps(self.memory, code_gaps(self.memory, self.files.spec, CheckReport(),
                                                       ["report.md#Costs"])), [])
+
+  def test_with_a_register_each_recording_group_is_a_gap_until_a_round_item_records_it(self):
+    spec = self.files.spec
+    spec.outputs[1].register = RegisterSpec(file=self.files.book, sheet="Register", columns=["req_id"])
+    key = self.add(text="key requirements", outputs=["requirements: design criteria, methods"], status="done")
+    groups = [g.why for g in code_gaps(self.memory, spec, CheckReport(), []) if g.kind == "register"]
+    self.assertEqual(groups, ["requirements: design criteria not recorded yet",       # pass 1's item doesn't count
+                              "requirements: project documents not recorded yet", "requirements: methods not recorded yet",
+                              "requirements: cost basis not recorded yet",            # the Costs section prices
+                              "requirements: governance not recorded yet"])
+    made = gap_items(self.memory, rank_gaps(self.memory, code_gaps(self.memory, spec, CheckReport(), [])), 1, 1, 15)[0]
+    self.memory.plan_update(made.item_id, {"status": "done"})
+    after = [g.why for g in code_gaps(self.memory, spec, CheckReport(), []) if g.kind == "register"]
+    self.assertNotIn("requirements: design criteria not recorded yet", after)
+    self.assertEqual(key.pass_name, "draft")
+
+  def test_a_reopened_draft_item_keeps_its_pass(self):
+    stopped = self.add(text="draft W02")
+    self.memory.plan_update(stopped.item_id, {"status": "blocked"})
+    reopened = gap_items(self.memory, rank_gaps(self.memory, []), 1, 3, 15)[0]
+    self.assertEqual((reopened.pass_name, reopened.round, reopened.kind), ("draft", 1, "fix"))
 
   def test_a_gap_is_closed_when_code_no_longer_finds_it_or_its_item_is_done(self):
     proposal = self.add(text="add the costs", pass_name="", kind="fix", gap="report: no costs")

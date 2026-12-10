@@ -104,32 +104,19 @@ class PlanCheckTest(unittest.TestCase):
     plan.memory.plan(PlanChange("update", "plan-3", {"depends_on": ["plan-2"]}))
     self.assertNotIn("plan-3 needs 'requirements'", " ".join(plan.problems()))
 
-  def test_with_a_register_requirements_are_recorded_by_group(self):
+  def test_with_a_register_pass_1_needs_only_a_key_requirements_item(self):
+    # D-67: the register's recording groups and the resolve-citations item are register gaps after pass 1.
     plan = Plan()
     with_register = spec()
     with_register.outputs[0].register = RegisterSpec(file="/t/output/study.xlsx", sheet="Register",
                                                      columns=["req_id", "document", "clause"])
-    with_register.outputs[0].sheets[0].header = ["item_id", "cost_usd"]   # the deliverable prices something
-    problems = " ".join(check_plan(plan.memory, with_register).problems)
-    for group in ("design criteria", "project documents", "methods", "cost basis", "governance"):
-      self.assertIn(f"covers {group}", problems)
-    for n, group in enumerate(("design criteria", "project documents", "methods", "cost basis", "governance")):
-      plan.add(text=f"record {group}", serves=["C01"], steps=["search", "record"], inputs=["task files"],
-               outputs=[f"requirements: {group}"], criteria=["recorded"], priority=50 - n)
-    self.assertNotIn("no requirement-recording item", " ".join(check_plan(plan.memory, with_register).problems))
+    with_register.outputs[0].sheets[0].header = ["item_id", "cost_usd"]
+    self.assertEqual(check_plan(plan.memory, with_register).problems, [])
 
-  def test_with_a_register_a_resolve_citations_item_comes_after_the_recording_items(self):
+  def test_an_item_reopened_in_a_round_is_not_held_to_the_plans_order(self):
     plan = Plan()
-    with_register = spec()
-    with_register.outputs[0].register = RegisterSpec(file="/t/output/study.xlsx", sheet="Register", columns=["req_id"])
-    self.assertIn("add a \"resolve citations\" item", " ".join(check_plan(plan.memory, with_register).problems))
-    resolver = dict(text="resolve citations", serves=["C01"], steps=["record the cited clauses check lists"],
-                    inputs=["requirements"], outputs=["cited requirements"],
-                    criteria=["check shows no cited clause left unrecorded"])
-    plan.add(priority=99, **resolver)                     # before the recording item: not good enough
-    self.assertIn("add a \"resolve citations\" item", " ".join(check_plan(plan.memory, with_register).problems))
-    plan.memory.plan(PlanChange("update", "plan-6", {"depends_on": ["plan-2"]}))
-    self.assertNotIn("resolve citations", " ".join(check_plan(plan.memory, with_register).problems))
+    plan.memory.plan(PlanChange("update", "plan-3", {"priority": 502, "round": 1, "kind": "fix", "cap": 19}))
+    self.assertEqual(plan.problems(), [])
 
   def test_the_ordering_problem_says_how_to_fix_it(self):
     plan = Plan()

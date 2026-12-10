@@ -24,12 +24,7 @@ The plan passes when:
      or exists already (a task file, a record id, a kind of record already recorded, the task instruction);
   5. requirements are recorded before design: some item records requirements, and every item serving a work item
      comes after an item that records requirements for that work item or for the whole task;
-  6. when the spec has a register, a "resolve citations" item comes after every recording item (PRD-11 item 14), and
-     requirements are recorded by group: some recording item (its outputs name
-     requirements) covers each of design criteria, project documents, methods and governance, and cost basis when the
-     deliverable prices anything (a part or column naming cost, usd, price or rate). The register itself is written
-     by code from the records, so no item has to build it;
-  7. pass 1 drafts every work item (D-54, D-59): each recorded work item has a draft item (one of pass 1's items
+  6. pass 1 drafts every work item (D-54, D-59): each recorded work item has a draft item (one of pass 1's items
      that serves that work item and no other); every pass 1 item has a cap of 1 to 15 calls, and the caps add up to
      no more than pass 1's ceiling in calls, when the run has a money limit.
 
@@ -38,6 +33,9 @@ Decisions:
     section name alone; an input matches an output that contains it or that it contains), so the check catches
     missing work, not wording.
   - Items already done are checked like the rest; blocked items count as present (a reason was given).
+  - Pass 1 is thin (D-67): one item recording the key requirements is enough (rule 5). The register's recording
+    groups and the "resolve citations" item are no longer asked for here; after pass 1 code ranks them as register
+    gaps, worked in improvement rounds (loop/gaps.py).
 """
 
 from __future__ import annotations
@@ -51,14 +49,6 @@ from ..memory.memory import Memory
 from .entities import PlanCheckReport
 
 FINAL_MESSAGE = "final message"
-# The groups of governing documents requirements are recorded from when there is a register, with the words that name
-# each in an item (the plan instructions' groups (a) to (e)).
-RECORDING_GROUPS = {"design criteria": ("design criteria", "criteria", "codes", "standards"),
-                    "project documents": ("project document",),
-                    "methods": ("method",),
-                    "cost basis": ("cost basis",),
-                    "governance": ("governance", "precedence")}
-PRICING_WORDS = ("cost", "usd", "price", "rate")
 ALWAYS_THERE = ("task instruction", "instruction", "task files", "templates", "file overview")
 MAX_CAP = 15   # an item's calls at most (the loop's item cap)
 
@@ -138,13 +128,13 @@ def check_plan(memory: Memory, spec: DeliverableSpec, pass1_calls: int = 0, max_
     if not item.criteria:
       report.problems.append(f"{item.item_id} has no acceptance criteria")
 
-  # 4. Every input produced earlier or there already; 5. requirements before design.
-  report.problems += unproduced_inputs(memory, work)
-  report.problems += design_before_requirements(work, work_items)
-  if any(o.register is not None for o in spec.outputs):
-    report.problems += missing_recording_groups(spec, work)
+  # 4. Every input produced earlier or there already; 5. requirements before design. Both on the plan as planned
+  #    (round 0): items opened in an improvement round run in the order their gaps rank, not the plan's.
+  planned = [i for i in work if i.round == 0]
+  report.problems += unproduced_inputs(memory, work, planned)
+  report.problems += design_before_requirements(work, work_items, planned)
 
-  # 7. Pass 1 drafts every work item, within its caps and its ceiling.
+  # 6. Pass 1 drafts every work item, within its caps and its ceiling.
   report.problems += draft_problems(work, work_items, pass1_calls, max_cap)
   return report
 
@@ -156,7 +146,7 @@ def drafted_work_item(item: PlanItem, work_items: list[str]) -> str:
 
 
 def draft_problems(work: list[PlanItem], work_items: list[str], pass1_calls: int, max_cap: int) -> list[str]:
-  """Rule 7: a draft item per work item, a cap on every pass 1 item, and the caps within pass 1's ceiling."""
+  """Rule 6: a draft item per work item, a cap on every pass 1 item, and the caps within pass 1's ceiling."""
   drafts = [i for i in work if i.pass_name == "draft"]
   problems = []
   # 1. A draft item for every work item, serving it alone.
@@ -167,47 +157,18 @@ def draft_problems(work: list[PlanItem], work_items: list[str], pass1_calls: int
                     "answer with real values in the deliverable (serving that work item only), for: "
                     + ", ".join(undrafted))
 
-  # 2. Every pass 1 item capped, within the item cap.
-  for item in drafts:
+  # 2. Every pass 1 item capped, within the item cap, as planned (an item reopened in a round gets a new cap).
+  planned = [i for i in drafts if i.round == 0]
+  for item in planned:
     if not 1 <= item.cap <= max_cap:
       problems.append(f"{item.item_id} needs a cap: its calls at most, from 1 to {max_cap} (plan action=update, "
                       "fields cap)")
 
   # 3. The caps within pass 1's ceiling.
-  total = sum(i.cap for i in drafts)
+  total = sum(i.cap for i in planned)
   if pass1_calls and total > pass1_calls:
     problems.append(f"pass 1's caps add up to {total} calls, over its ceiling of about {pass1_calls} calls: lower "
                     "them (a draft is quick; improvement rounds refine it)")
-  return problems
-
-
-def missing_recording_groups(spec: DeliverableSpec, work: list[PlanItem]) -> list[str]:
-  """Rule 6: a recording item for each group of governing documents (cost basis only when anything is priced)."""
-  # 1. The groups this deliverable needs.
-  names = " ".join(deliverable_parts(spec) + [c for o in spec.outputs for s in o.sheets for c in s.header]
-                   + [c for o in spec.outputs for c in o.columns]).lower()
-  groups = dict(RECORDING_GROUPS)
-  if not any(word in names for word in PRICING_WORDS):
-    groups.pop("cost basis")
-
-  # 2. Each covered by a recording item that names it.
-  recording = [norm(" ".join([i.text, *map(str, i.outputs), *map(str, i.serves)])) for i in work
-               if any("requirement" in norm(o) for o in i.outputs)]
-  problems = [f"the deliverable has a register, and no requirement-recording item covers {group}: add one before "
-              f"the design items, naming the group in its outputs (for example \"requirements: {group}\")"
-              for group, words in groups.items() if not any(any(w in r for w in words) for r in recording)]
-
-  # 3. A resolve-citations item after every recording item (PRD-11 item 14).
-  def is_recording(item: PlanItem) -> bool:
-    return any("requirement" in norm(o) for o in item.outputs)
-  resolvers = [i for i in work if "citation" in norm(" ".join([i.text, *map(str, i.steps)]))]
-  recorders = [i for i in work if is_recording(i) and i not in resolvers]
-  good = [i for i in resolvers if all(r in earlier_items(i, work) for r in recorders)
-          and any("cited clause" in norm(c) for c in i.criteria)]
-  if not good:
-    problems.append("the deliverable has a register: add a \"resolve citations\" item after every requirement-recording "
-                    "item (give it a lower priority, or put them in its depends_on), which records the cited clauses "
-                    "check lists, with \"check shows no cited clause left unrecorded\" among its criteria")
   return problems
 
 
@@ -224,10 +185,10 @@ def earlier_items(item: PlanItem, ordered: list[PlanItem]) -> list[PlanItem]:
   return [i for i in ordered if i.item_id in found]
 
 
-def unproduced_inputs(memory: Memory, work: list[PlanItem]) -> list[str]:
-  """Each input that no earlier item produces and that does not exist already."""
+def unproduced_inputs(memory: Memory, work: list[PlanItem], checked: list[PlanItem]) -> list[str]:
+  """Each input of a checked item that no earlier item produces and that does not exist already."""
   problems = []
-  for item in work:
+  for item in checked:
     made = [o for earlier in earlier_items(item, work) for o in earlier.outputs]
     for need in item.inputs:
       if not any(matches(need, m) for m in made) and not exists_already(memory, str(need)):
@@ -253,14 +214,15 @@ def exists_already(memory: Memory, need: str) -> bool:
   return bool(memory.conn.execute("SELECT 1 FROM records WHERE kind = ? AND current = 1", (kind,)).fetchone())
 
 
-def design_before_requirements(work: list[PlanItem], work_items: list[str]) -> list[str]:
-  """Rule 5: an item records requirements, and each item for a work item comes after one that records them."""
+def design_before_requirements(work: list[PlanItem], work_items: list[str], checked: list[PlanItem]) -> list[str]:
+  """Rule 5: an item records requirements, and each checked item for a work item comes after one that records
+  them."""
   def records_requirements(item: PlanItem) -> bool:
     return any("requirement" in norm(o) for o in item.outputs)
   if work and not any(records_requirements(i) for i in work):
     return ["no item records the requirements (an item whose outputs include requirements)"]
   problems = []
-  for item in work:
+  for item in checked:
     if records_requirements(item):
       continue
     for work_item in [w for w in work_items if serves_work_item(item, w)]:

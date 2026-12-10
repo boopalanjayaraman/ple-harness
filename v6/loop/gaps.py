@@ -16,8 +16,9 @@
 item 2, D-59).
 
 The order (the PRD's): parts of the deliverable blank or on placeholders; work items failing a hard requirement (a
-failed hard requirement record, or a problem check reports); register gaps (cited clauses not recorded, governing
-documents with nothing recorded); findings not recorded; report and final message quality. Within a kind, code's gaps
+failed hard requirement record, or a problem check reports); register gaps (each group of documents no improvement
+item has recorded yet, cited clauses not recorded, governing documents with nothing recorded); findings not recorded;
+report and final message quality. Within a kind, code's gaps
 come first, then the plan items (a review's or a work item's proposals) in plan order.
 
 Decisions:
@@ -28,6 +29,10 @@ Decisions:
     closed by working it again.
   - An item code made for a gap is closed by code once the gap is gone (on the next ranking), whoever closed it.
   - Progress: a ranked gap is closed when code no longer finds it, or when its plan item is done.
+  - The register's recording groups are register gaps, not pass 1 items (D-67, pass 1 kept thin): with a register in
+    the spec, each group the deliverable needs (cost basis only when anything is priced) is a gap until an item of an
+    improvement round that records requirements and names the group is done. Pass 1's key-requirements item doesn't
+    count, whatever it names.
 """
 
 from __future__ import annotations
@@ -36,6 +41,7 @@ from ..deliverables.entities import CheckReport, DeliverableSpec
 from ..memory.entities import PlanChange, PlanItem
 from ..memory.memory import Memory
 from .entities import Gap
+from .plan_check import deliverable_parts, norm
 
 KINDS = ("blank part", "unfinished item", "hard requirement", "register", "finding", "report")
 GAP_TEXT = "Close this gap: "          # the text every item code makes for a gap starts with
@@ -44,6 +50,14 @@ BLANK_PROBLEMS = ("missing file", "missing sheet", "missing section", "missing r
                   "member in a subfolder")   # check problems the blank parts already cover
 REGISTER_NOTES = ("cited clause not recorded", "governing document without requirements", "register not recorded")
 FINDING_PROBLEMS = ("findings not recorded",)
+# The groups of documents requirements are recorded from when there is a register, with the words that name each in
+# an item (the plan instructions' groups (a) to (e)).
+RECORDING_GROUPS = {"design criteria": ("design criteria", "criteria", "codes", "standards"),
+                    "project documents": ("project document",),
+                    "methods": ("method",),
+                    "cost basis": ("cost basis",),
+                    "governance": ("governance", "precedence")}
+PRICING_WORDS = ("cost", "usd", "price", "rate")
 STEPS = ["find what is missing with check, search, list and query", "record what it needs (requirements, facts, "
          "findings, calculations), with sources", "write the result into the deliverable with the build script",
          "check"]
@@ -68,14 +82,32 @@ def code_gaps(memory: Memory, spec: DeliverableSpec, report: CheckReport, blank:
       gaps.append(Gap("hard requirement", f"{problem.output}: {problem.kind}: {problem.detail[:300]}",
                       from_code=True))
 
-  # 2. The register's gaps (only when the deliverable has a register), then findings not recorded.
+  # 2. The register's gaps (only when the deliverable has a register): the recording groups no round item has
+  #    recorded, then check's notes; then findings not recorded.
   has_register = any(o.register is not None for o in spec.outputs)
+  if has_register:
+    gaps += [Gap("register", f"requirements: {group} not recorded yet", from_code=True)
+             for group in unrecorded_groups(memory, spec)]
   for problem in report.problems:
     if problem.kind in REGISTER_NOTES and has_register:
       gaps.append(Gap("register", f"{problem.kind}: {problem.detail[:300]}", from_code=True))
     if problem.kind in FINDING_PROBLEMS:
       gaps.append(Gap("finding", f"{problem.kind}: {problem.detail[:300]}", from_code=True))
   return gaps
+
+
+def unrecorded_groups(memory: Memory, spec: DeliverableSpec) -> list[str]:
+  """The recording groups the deliverable needs that no finished improvement-round item records."""
+  # 1. The groups: cost basis only when a part or column names a price.
+  names = " ".join(deliverable_parts(spec) + [c for o in spec.outputs for s in o.sheets for c in s.header]
+                   + [c for o in spec.outputs for c in o.columns]).lower()
+  groups = {g: w for g, w in RECORDING_GROUPS.items() if g != "cost basis" or any(p in names for p in PRICING_WORDS)}
+
+  # 2. Each covered by a done item of a round (not pass 1) that records requirements and names the group.
+  recorded = [norm(" ".join([i.text, *map(str, i.outputs)])) for i in memory.plan_items()
+              if i.status == "done" and i.pass_name not in ("", "draft")]
+  recorded = [r for r in recorded if "requirement" in r]
+  return [g for g, words in groups.items() if not any(any(w in r for w in words) for r in recorded)]
 
 
 def close_gone(memory: Memory, code: list[Gap]) -> int:
@@ -129,12 +161,13 @@ def gap_items(memory: Memory, gaps: list[Gap], round_number: int, count: int, ca
   """The top gaps as items of this round, each capped at cap calls and naming the gap it closes."""
   chosen = []
   for rank, gap in enumerate(gaps[:count]):
-    changes = {"pass_name": f"round {round_number}", "status": "pending", "kind": "fix", "round": round_number,
-               "priority": FIX_PRIORITY + count - rank}
-    # 1. A plan item already (unfinished, proposed, or made for this gap before): opened again, with a new cap.
+    changes = {"status": "pending", "kind": "fix", "round": round_number, "priority": FIX_PRIORITY + count - rank}
+    # 1. A plan item already (unfinished, proposed, or made for this gap before): opened again, with a new cap. It
+    #    keeps its pass (a draft item stays one of pass 1's); a proposal joins this round.
     if gap.item_id:
       item = memory.plan_item(gap.item_id)
-      changes.update(cap=item.calls_used + cap, gap=item.gap or gap.label)
+      changes.update(cap=item.calls_used + cap, gap=item.gap or gap.label,
+                     pass_name=item.pass_name or f"round {round_number}")
       if item.status == "blocked":
         changes["carried"] = item.carried + 1
       chosen.append(memory.plan_update(item.item_id, changes))
@@ -143,7 +176,7 @@ def gap_items(memory: Memory, gaps: list[Gap], round_number: int, count: int, ca
     # 2. A gap code found: a new item for it.
     target = [gap.part or gap.work_item] if gap.part or gap.work_item else []
     chosen.append(memory.plan(PlanChange("add", fields={
-        **changes, "text": GAP_TEXT + gap.why, "gap": gap.label, "cap": cap, "serves": target,
+        **changes, "pass_name": f"round {round_number}", "text": GAP_TEXT + gap.why, "gap": gap.label, "cap": cap, "serves": target,
         "work_item": gap.work_item, "steps": STEPS, "inputs": ["task files"], "outputs": target or ["the deliverable"],
         "criteria": [f"closed: {gap.why[:200]}"]})))
   return chosen

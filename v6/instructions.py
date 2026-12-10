@@ -47,26 +47,24 @@ You are in the plan step. Think before acting: work out how the task will be sol
    the deliverable. Keep every cap small: the caps add up to no more than pass 1's ceiling in the brief. The budget
    decides how good the output is, never whether it exists: what the draft leaves rough is refined later.
 6. Order: the run takes items by priority (highest first), then in the order you added them, and an item waits for
-   the items in its depends_on (until they are done, or stopped at their cap). Items that record requirements and findings come before the design items that use
-   them: give them a higher priority, or put them in the design items' depends_on.
+   the items in its depends_on (until they are done, or stopped at their cap). Items that record requirements and
+   findings come before the design items that use them: give them a higher priority, or put them in the design
+   items' depends_on.
 7. Registers. When the deliverable includes a register of requirements (a constraint register, compliance matrix or
    code matrix), it is scored: a check earns credit only when the requirement behind it is in the register, and
    correct numbers with an unregistered requirement earn nothing. The instruction usually states the register's
-   columns, a minimum share of requirements, and what counts against it; record these with the deliverable. Plan
-   requirement recording as its own items, one per group of governing documents, before any design item: (a) design
-   criteria: the codes and standards the task adopts, every clause, table or figure the design or estimate relies
+   columns, a minimum share of requirements, and what counts against it; record these with the deliverable. The
+   groups of governing documents requirements come from are: (a) design criteria: the codes and standards the task adopts, every clause, table or figure the design or estimate relies
    on; (b) project documents: owner standards, amendments, RFI responses, approved submittals, vendor data,
    schedules, surveys and letters, every value or rule they set; (c) methods: the equation, table or procedure a
    document prescribes for each calculation; (d) cost basis, where the task prices anything: wage determination,
    rates, markups, escalation, discount rate, study period; (e) governance: the order of precedence and which
-   revision governs. In pass 1 these items record the key requirements only, with small caps. The register itself
-   is written by code from the records, and so is a findings list: record it with the deliverable (expected:
-   findings, with its sheet, columns and file).
-8. Citations are collected in two phases. The recording items name the clauses each requirement cites (cites) but
-   don't chase them; code maps the cited names to task files. Plan a "resolve citations" item after every recording
-   item: it records each cited clause check lists, from the file named there, follows its citations in turn, and is
-   done when check shows no cited clause left unrecorded.
-9. run, write, scaffold and finish are not available in this step. When the plan is complete, answer with one short
+   revision governs. Pass 1 is thin: plan one "key requirements" item that records the rules the drafts need. The
+   groups (a) to (e), and following citations, are not pass 1 items: after pass 1 code ranks each group not yet
+   recorded, and the cited clauses not yet recorded, as register gaps worked in improvement rounds. The register
+   itself is written by code from the records, and so is a findings list: record it with the deliverable
+   (expected: findings, with its sheet, columns and file).
+8. run, write, scaffold and finish are not available in this step. When the plan is complete, answer with one short
    line and no tool call: code then checks it, and builds the deliverable's skeleton from your records."""
 
 WORK = COMMON + """
@@ -90,8 +88,8 @@ several requirements.
    neither goes in the register. When a calculation or design choice applies a
    requirement, name its id. Register only what you applied: padded rows or rows with wrong numbers count against
    the register. Name the clauses each requirement cites as its basis in cites ({{document, clause}}, as the text
-   writes them); code maps the cited names to task files. In the resolve-citations item, record each cited clause
-   check lists, from the file named there, with its own cites, until check shows none left. When a chain is
+   writes them); code maps the cited names to task files. For the gap of cited clauses not recorded, record each
+   cited clause check lists, from the file named there, with its own cites, until check shows none left. When a chain is
    collected, compare its clauses; where they disagree, record a finding and decide which governs. A cited document
    that is not among the task files is not a finding.
 4. Write scripts in files under {scripts} and grow them: extract data into structured files with sources, calculate,

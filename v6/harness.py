@@ -154,6 +154,7 @@ class Run:
     self.overrun = False         # pass 1 ran past its ceiling, drafting undrafted work items
     self.replanned = False       # the one re-plan was used (D-48)
     self.nothing_can_start = False
+    self.round_items: set[str] | None = None   # the items the current round works (None in pass 1)
     self.work_calls = 0          # calls in work and fix stretches so far
     self.requirements_seen = 0   # the last requirement version the register was written from
     self.findings_seen = 0       # the last finding version the findings list was written from
@@ -274,10 +275,11 @@ class Run:
     if worked and not self.stopped and not self._new_work_stop():
       await self._review(0)
 
-  async def _work_pass(self, pass_name: str, round_number: int) -> int:
-    """The items of one pass, one at a time, until none is ready or the budget stops new work; one re-plan when
-    nothing can start (D-48). Gives back the work calls made."""
+  async def _work_pass(self, pass_name: str, round_number: int, chosen: set[str] | None = None) -> int:
+    """The items of one pass (pass 1's draft items, or a round's chosen items), one at a time, until none is ready or
+    the budget stops new work; one re-plan when nothing can start (D-48). Gives back the work calls made."""
     self.pass_name = pass_name
+    self.round_items = chosen
     before = self.work_calls
     while not self.stopped:
       # 1. The budget: new work may go on; past pass 1's ceiling, only drafts of undrafted work items (the overrun).
@@ -285,7 +287,7 @@ class Run:
       if reason:
         self.ending = reason
         break
-      only = None
+      only = chosen
       if pass_name == "draft" and self.budget.pass1_reached():
         self.overrun = True
         only = self._undrafted_items()
@@ -293,10 +295,12 @@ class Run:
           break
 
       # 2. The next ready item; when none is ready but some still wait, the one re-plan, then the run moves on.
-      item = self.memory.next_plan_item(pass_name, only)
+      in_pass = "draft" if pass_name == "draft" else None
+      item = self.memory.next_plan_item(in_pass, only)
       if item is None:
-        waiting = [i for i in self.memory.plan_items() if i.pass_name == pass_name and i.kind in ("work", "fix")
-                   and i.status in ("pending", "in progress") and (only is None or i.item_id in only)]
+        waiting = [i for i in self.memory.plan_items() if i.kind in ("work", "fix")
+                   and i.status in ("pending", "in progress") and (in_pass is None or i.pass_name == in_pass)
+                   and (only is None or i.item_id in only)]
         if not waiting:
           break
         if self.replanned:
@@ -307,7 +311,7 @@ class Run:
         continue
 
       # 3. Its stretch.
-      await self._work_item(item, round_number, minimal=only is not None)
+      await self._work_item(item, round_number, minimal=pass_name == "draft" and only is not None)
     return self.work_calls - before
 
   def _undrafted_items(self) -> set[str]:
@@ -370,7 +374,7 @@ class Run:
       await self._log_budget("round start", round_number=self.round_number, gaps=gaps, chosen=chosen)
 
       # 3. Worked and written back; the version kept; progress counted.
-      worked = await self._work_pass(f"round {self.round_number}", self.round_number)
+      worked = await self._work_pass(f"round {self.round_number}", self.round_number, {i.item_id for i in chosen})
       closed = closed_gaps(gaps, self.memory, await self._code_gaps())
       await self._keep_version(self.round_number)
       await self._log_plan(f"round {self.round_number}")
@@ -523,6 +527,8 @@ class Run:
                                                         "cap": self.settings.item_calls}))
     self.memory.plan_update(item.item_id, {"priority": REQUIREMENTS_PRIORITY, "pass_name": self.pass_name,
                                            "status": "pending" if item.item_id != stretch.item_id else "in progress"})
+    if self.round_items is not None:
+      self.round_items.add(item.item_id)          # in a round, it runs among the round's items
 
     # 3. The model is told; another item's stretch ends so the requirements item runs next.
     self._remember(conversation, {"role": "user", "content": REQUIREMENTS_NUDGE.format(calls=self.work_calls,
