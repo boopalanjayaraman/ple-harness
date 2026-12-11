@@ -36,6 +36,8 @@ import re
 from typing import Any
 
 from .entities import ToolContext, ToolOutput, ToolSpec
+from .paths import task_path
+from .write import allowed
 
 from ..memory.entities import Calculation
 from ..runlog.entities import SolveRecord
@@ -49,7 +51,10 @@ SPEC = ToolSpec(name="solve", description="Calculate in code: a short Python scr
                         "inputs": ("array", "ids of facts, requirements or calculations; INPUTS[id] in the script"),
                         "files": ("array", "task files to copy in; FILES[name] is the copy's path"),
                         "script": ("string", "Python that fills RESULT[name] = Q(value, unit) or a text"),
-                        "checks": ("array", "ids of requirements the results apply (tested against their limits)")},
+                        "checks": ("array", "ids of requirements the results apply (tested against their limits)"),
+                        "outputs": ("object", "files the script wrote in its folder -> the task path to copy each to "
+                                              "(the task's output folder only), e.g. a workbook filled by "
+                                              "blocks.write_estimate")},
                 required=["purpose", "script"])
 NUMBER = re.compile(r"-?\d+(?:,\d{3})*(?:\.\d+)?(?:[eE]-?\d+)?")
 VALUE_FIELD = {"fact": "value", "requirement": "value", "calculation": "result"}
@@ -61,15 +66,18 @@ async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
   # 1. The call, kept by its script's hash so it can be re-run.
   call = {"purpose": str(args.get("purpose", "")), "work_item": str(args.get("work_item") or ""),
           "inputs": [str(i) for i in args.get("inputs") or []], "files": [str(f) for f in args.get("files") or []],
-          "checks": [str(c) for c in args.get("checks") or []], "script": str(args["script"])}
+          "checks": [str(c) for c in args.get("checks") or []], "script": str(args["script"]),
+          "outputs": {str(k): str(v) for k, v in (args.get("outputs") or {}).items()}}
   digest = hashlib.sha256(call["script"].encode()).hexdigest()[:16]
 
   # 2. Run, then record each result as a calculation.
-  result, inputs = await run_call(ctx.memory, ctx.session, ctx.workspace, ctx.task_root, ctx.settings, call, digest)
+  result, inputs, folder = await run_call(ctx.memory, ctx.session, ctx.workspace, ctx.task_root, ctx.settings, call,
+                                          digest)
   recorded, notes = {}, []
   if result.status == "ok":
     recorded, notes = record_results(ctx.memory, call, digest, result)
     save_call(ctx.workspace, digest, call, list(recorded.values()))
+    notes += await copy_outputs(ctx, folder, call["outputs"])
   calculation_ids = list(recorded.values())
   failed = next((c for c in call["checks"] if ctx.memory.conn.execute(
       "SELECT 1 FROM records WHERE id = ? AND current = 1 AND status = 'failed'", (c,)).fetchone()), "")
@@ -92,7 +100,7 @@ async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
 
 
 async def run_call(memory: Any, session: Any, workspace: str, task_root: str, settings: Any, call: dict[str, Any],
-                   digest: str) -> tuple[SandboxResult, list[dict[str, Any]]]:
+                   digest: str) -> tuple[SandboxResult, list[dict[str, Any]], str]:
   """The call's script run in a fresh folder, with its inputs from memory now and its files copied in."""
   # 1. The inputs, as values with units (or texts); an unknown id fails the call.
   inputs, shown = {}, []
@@ -100,7 +108,7 @@ async def run_call(memory: Any, session: Any, workspace: str, task_root: str, se
     try:
       view = memory.get(record_id)
     except KeyError:
-      return SandboxResult(status="script error", error=f"no record {record_id}"), shown
+      return SandboxResult(status="script error", error=f"no record {record_id}"), shown, ""
     raw = str(view.fields.get(VALUE_FIELD.get(view.kind, "value"), ""))
     number = NUMBER.search(raw)
     inputs[record_id] = ({"value": float(number.group().replace(",", "")), "unit": view.fields.get("unit", "")}
@@ -118,10 +126,27 @@ async def run_call(memory: Any, session: Any, workspace: str, task_root: str, se
     files[os.path.basename(path)] = local
 
   # 3. The sandbox.
-  return await run_script(SandboxJob(script=call["script"], inputs=inputs, files=files, folder=folder,
-                                     cpu_sec=settings.solve_cpu_sec, wall_sec=settings.solve_wall_sec,
-                                     memory_mb=settings.solve_memory_mb,
-                                     output_chars=settings.solve_output_chars)), shown
+  result = await run_script(SandboxJob(script=call["script"], inputs=inputs, files=files, folder=folder,
+                                       cpu_sec=settings.solve_cpu_sec, wall_sec=settings.solve_wall_sec,
+                                       memory_mb=settings.solve_memory_mb, output_chars=settings.solve_output_chars))
+  return result, shown, folder
+
+
+async def copy_outputs(ctx: ToolContext, folder: str, outputs: dict[str, str]) -> list[str]:
+  """Each file the script wrote, copied to its task path (only where the write tool may write); notes of what was
+  copied or refused."""
+  notes = []
+  for name, target in outputs.items():
+    local, path = os.path.join(folder, os.path.basename(name)), task_path(ctx, target)
+    if not allowed(ctx, path):
+      notes.append(f"{name} not copied: writing is allowed only under {', '.join(ctx.output_paths)}")
+    elif not os.path.isfile(local):
+      notes.append(f"{name} not copied: the script wrote no such file in its folder")
+    else:
+      with open(local, "rb") as f:
+        await ctx.session.write_file(path, f.read())
+      notes.append(f"{name} copied to {path}")
+  return notes
 
 
 def new_folder(workspace: str, digest: str) -> str:
@@ -141,7 +166,8 @@ def record_results(memory: Any, call: dict[str, Any], digest: str,
   for name, value in result.results.items():
     calculation = Calculation(name=name, result=str(value.get("value", value.get("text", ""))),
                               unit=str(value.get("unit", "")), script=f"solve:{digest}", function="solve",
-                              inputs=call["inputs"], work_item=call["work_item"], requirements=call["checks"])
+                              inputs=value.get("inputs", call["inputs"]), work_item=call["work_item"],
+                              requirements=call["checks"], tag=str(value.get("tag", "")))
     recorded = memory.add_record(calculation)
     if recorded.accepted:
       ids[name] = recorded.record_id
@@ -170,7 +196,7 @@ async def rerun_solve(memory: Any, session: Any, workspace: str, task_root: str,
     call = json.load(f)
 
   # 2. Run again; each calculation updated with its new result (and tested against its limits again).
-  result, _ = await run_call(memory, session, workspace, task_root, settings, call, digest)
+  result, _, _ = await run_call(memory, session, workspace, task_root, settings, call, digest)
   if result.status == "ok":
     by_name = {memory.get(i).fields.get("name"): i for i in call["calculation_ids"]}
     for name, value in result.results.items():

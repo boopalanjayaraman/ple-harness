@@ -43,6 +43,7 @@ Decisions:
   - A section counts as present only as a heading (a Markdown heading, a Word heading style, or a line that is just
     the section's name) with content under it before the next heading of the same or a higher level; a mention of
     the word elsewhere does not count. Heading wording varies, so the heading need only contain the name.
+  - The estimate (PRD-15, with V6_ESTIMATE on): its roll-ups, rate sources and recommendations (estimate_check.py).
   - Each output's status in memory is set from the result: "checked" when right, "built" with the problems when not,
     "missing" when absent.
 """
@@ -58,6 +59,7 @@ import zipfile
 from typing import Any
 
 from ..memory.entities import DeliverableEntry
+from .estimate_check import estimate_problems
 from ..memory.memory import Memory
 from ..memory.requirement_rules import LIST, RANGE
 from ..memory.source_text import NUMBER_DIFFERS
@@ -84,6 +86,8 @@ async def check(spec: DeliverableSpec, session: Any, memory: Memory) -> CheckRep
   report.problems += cited_notes(memory)
   report.problems += adoption_notes(memory)
   report.problems += flagged_notes(memory)
+  if getattr(memory, "estimate", False):
+    report.problems += estimate_problems(memory)
   by_name = {posixpath.basename(o.name): o for o in spec.outputs}
   for output in spec.outputs:
     if output.format in ("app", "final message"):

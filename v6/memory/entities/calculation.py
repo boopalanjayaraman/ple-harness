@@ -28,3 +28,4 @@ class Calculation:
   unit: str = ""
   work_item: str = ""
   requirements: list[str] = field(default_factory=list)   # the ids of the requirements it applies
+  tag: str = ""                   # what it belongs to, e.g. "estimate" (PRD-15); "" for a plain calculation

@@ -26,6 +26,9 @@ CURRENCIES = ("USD", "EUR", "GBP", "CAD", "AUD", "INR", "JPY", "CNY", "CHF", "NZ
 ureg = pint.UnitRegistry()
 for _code in CURRENCIES:
   ureg.define(f"{_code} = [currency_{_code.lower()}]")
+# Counting units estimates use, as pure numbers: an item, a lump sum.
+ureg.define("each = 1 = ea = EA")
+ureg.define("lump_sum = 1 = LS")
 Q = ureg.Quantity
 
 

@@ -56,7 +56,10 @@ def guard(event, args):
 
 
 def plain(value, units):
-  """A RESULT value as JSON: a quantity's number and unit, or a text; a bare number has no unit."""
+  """A RESULT value as JSON: a quantity's number and unit, or a text; a bare number has no unit. A Traced value also
+  gives the records behind it and its tag."""
+  if type(value).__name__ == "Traced":
+    return {**plain(value.value, units), "inputs": list(value.inputs), "tag": value.tag}
   if isinstance(value, units.Quantity):
     return {"value": float(value.magnitude), "unit": f"{value.units:~}" or "dimensionless"}
   if isinstance(value, str):

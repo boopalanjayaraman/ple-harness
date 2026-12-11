@@ -74,6 +74,7 @@ class Memory:
     self.conn = conn
     self.fts = fts   # whether FTS5 is available; else search scans
     self.compute = False   # the computation runtime is on (PRD-10, V6_COMPUTE): calculations checked and tested
+    self.estimate = False  # the estimate engine is on (PRD-15, V6_ESTIMATE): check checks the estimate's records
 
   @classmethod
   def open(cls, folder: str) -> Memory:

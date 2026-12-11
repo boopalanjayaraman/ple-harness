@@ -45,6 +45,8 @@ class LoopSettings:
   compute: bool = False             # V6_COMPUTE=1: the computation runtime (PRD-10): solve, calculations checked and
                                     # tested against limits, stale re-runs. Off by default, so a holdout can be scored
                                     # without it; the dev scoring tool turns it on.
+  estimate: bool = False            # V6_ESTIMATE=1 (with V6_COMPUTE): the estimate engine and writer, and check's
+                                    # estimate checks (PRD-15). Off by default; the dev scoring tool turns it on.
   solve_cpu_sec: int = 90           # one solve script's CPU seconds at most
   solve_wall_sec: int = 120         # ... and seconds by the clock
   solve_memory_mb: int = 1536       # ... and memory (the serve container has 4 GB)
@@ -63,4 +65,5 @@ class LoopSettings:
                item_calls=int(env("V6_ITEM_CALLS") or 15), review_calls=int(env("V6_REVIEW_CALLS") or 8),
                work_stop_sec=float(env("V6_WORK_STOP_SEC") or 15300),
                run_end_sec=float(env("V6_RUN_END_SEC") or 16200), call_usd=float(env("V6_CALL_USD") or 0.04),
-               compute=env("V6_COMPUTE") == "1")
+               compute=env("V6_COMPUTE") == "1",
+               estimate=env("V6_ESTIMATE") == "1" and env("V6_COMPUTE") == "1")

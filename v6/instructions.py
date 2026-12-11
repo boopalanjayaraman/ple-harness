@@ -151,11 +151,37 @@ requirements it applies. A result that fails a requirement's limits is reported 
 - In scripts run with run, record each result with agent_mem.note_calculation(name, result, unit, inputs, script,
   work_item=..., requirements=[...])."""
 
+ESTIMATE = """
+
+Price with the estimate engine: build the take-off from the design, take every rate from a recorded requirement or
+fact, and apply the markups in the order the estimating basis states. Never type a cost by hand.
+- Record the estimating basis as cost-basis requirements: each markup's rate with its base, escalation, the labor
+  rate build-up, where equipment and material rates come from, and for life-cycle cost the study period and discount
+  rate; each rate you use as a requirement or a fact with its source.
+- In solve, give every quantity and rate's record id as an input, then: est = blocks.estimate({{"currency": "USD",
+  "alternatives": [{{"name": "A", "work_item": "W01", "lines": [{{"code": "...", "quantity": "calc-3",
+  "labor_hours_per_unit": "fact-4", "labor_rate": "req-7", "equipment_price": ..., "material_price": ...,
+  "subcontract_price": ...}}]}}], "markups": [{{"name": "overhead", "rate": "req-9", "base": "direct"}}, {{"name":
+  "profit", "rate": "req-10"}}], "recommend": True}}, INPUTS); RESULT.update(blocks.estimate_records(est)). A markup's
+  base is "direct", "running" (the default: the direct cost and every markup before it) or a list of names;
+  "life_cycle" adds study_years, discount_rate, escalation and annual costs. A rate naming no record is refused.
+- To write it with live formulas, copy the workbook in (files), call blocks.write_estimate(FILES[name], sheet,
+  {{header: field}}, est, level="alternative" or "line", key=the key column) and copy it back (outputs: {{name: its
+  path}}). Fields: alternative, work_item, labor_hours, labor_cost, equipment, material, subcontract, direct,
+  rate:<markup> (a fraction) or rate_pct:<markup> (a percentage), markup:<markup>, total, life_cycle, recommended;
+  per line: code, quantity, unit, labor_hours_per_unit, labor_rate, equipment_price, material_price,
+  subcontract_price and the costs. Its report lists any formula that doesn't recalculate to the engine's value.
+- In pass 1, price each draft with the engine from the rates recorded so far, and state missing rates as
+  assumptions."""
+
 TEXTS = {"plan": PLAN, "work": WORK, "review": REVIEW}
 
 
-def instructions(kind: str, agent_mem_root: str, compute: bool = False) -> str:
+def instructions(kind: str, agent_mem_root: str, compute: bool = False, estimate: bool = False) -> str:
   """The instructions for one step kind (fix items use the work instructions); with the computation runtime on, the
-  work instructions add how to calculate (PRD-10, about 700 tokens)."""
-  text = TEXTS["work" if kind == "fix" else kind] + (COMPUTE if compute and kind in ("work", "fix") else "")
+  work instructions add how to calculate (PRD-10, about 700 tokens), and with the estimate engine on, how to price
+  (PRD-15, about 550 tokens)."""
+  working = kind in ("work", "fix")
+  text = (TEXTS["work" if kind == "fix" else kind] + (COMPUTE if compute and working else "")
+          + (ESTIMATE if estimate and working else ""))
   return text.format(scripts=f"{agent_mem_root}/scripts", helper=f"{agent_mem_root}/agent_mem.py", root=agent_mem_root)

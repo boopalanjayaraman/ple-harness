@@ -49,7 +49,8 @@ matches, the reply shows the closest passages. For other kinds the quote must be
 - decision: question, choice, reason; optional options, work_item, requirements (ids of the requirements it
   applies), and source with quote when a document settles it.
 - calculation: name, result, script (the script file that computed it); optional function, inputs (ids of the facts
-  used), requirements (ids of the requirements it applies), unit, work_item.
+  used), requirements (ids of the requirements it applies), unit, work_item, tag ("estimate" for the estimate's
+  records, set by the engine).
 - work_item: item_id (as the task names it, e.g. "W01"); optional kind, status (open, in progress, done), note.
 - precedence: document, status (governing, current, superseded, unknown), source, quote; rank (1 = highest) for
   governing and current.

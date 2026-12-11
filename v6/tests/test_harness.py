@@ -553,6 +553,16 @@ class LoopTest(unittest.TestCase):
     self.assertIn("solve", [t["function"]["name"] for t in contents.tool_lists[work.tools_id]])
     self.assertTrue(contents.start.settings["compute"])
 
+  def test_the_estimate_engine_needs_the_runtime_and_adds_its_instructions(self):
+    for compute, expected in (("0", False), ("1", True)):
+      task = Task()
+      task.env.update(V6_ESTIMATE="1", V6_COMPUTE=compute)
+      _, contents = task.run(task.good_plan() + [call("work", ("search", {"words": "brief"}))])
+      work = next(c for c in contents.calls if c.role == "work")
+      system = str(reader.rebuild_request(contents, work.call_id)[0]["content"])
+      self.assertEqual("Price with the estimate engine" in system, expected)
+      self.assertEqual(contents.start.settings["estimate"], expected)
+
   def test_the_first_plan_item_is_settling_precedence(self):
     task = Task()
     _, contents = task.run([answer("plan")])

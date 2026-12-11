@@ -24,6 +24,8 @@
   {"phase": "work", "tool_calls": [
     {"name": "run", "arguments": {"command": "ls; python3 --version"}},
     {"name": "solve", "arguments": {"purpose": "test model: a unit conversion", "work_item": "W01", "script": "RESULT['span'] = Q(12, 'ft').to('m')"}},
+    {"name": "solve", "arguments": {"purpose": "test model: quantities and rates", "work_item": "W01", "script": "RESULT['length'] = Q(100, 'ft')\nRESULT['hours per ft'] = Q(0.5, 'hour/ft')\nRESULT['labor rate'] = Q(40, 'USD/hour')\nRESULT['overhead'] = Q(10, '%')"}},
+    {"name": "solve", "arguments": {"purpose": "test model: price W01", "work_item": "W01", "inputs": ["calc-2", "calc-3", "calc-4", "calc-5"], "script": "est = blocks.estimate({'alternatives': [{'name': 'A', 'work_item': 'W01', 'lines': [{'code': 'TR-1', 'quantity': 'calc-2', 'labor_hours_per_unit': 'calc-3', 'labor_rate': 'calc-4'}]}], 'markups': [{'name': 'overhead', 'rate': 'calc-5', 'base': 'direct'}]}, INPUTS)\nRESULT.update(blocks.estimate_records(est))"}},
     {"name": "record", "arguments": {"kind": "decision", "fields": {"question": "test model: which folder", "choice": "output", "reason": "the instruction names it"}}},
     {"name": "plan", "arguments": {"action": "update", "id": "plan-3", "fields": {"status": "done", "note": "folder listed"}}}]},
   {"phase": "work", "tool_calls": [

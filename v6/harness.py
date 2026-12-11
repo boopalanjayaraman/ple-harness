@@ -205,7 +205,8 @@ class Run:
     limits = {"usd_limit": self.models.settings.usd_limit, "work_stop_sec": settings.work_stop_sec,
               "run_end_sec": settings.run_end_sec, "pass1_share": settings.pass1_share,
               "pass1_overrun": settings.pass1_overrun, "final_calls": settings.final_calls,
-              "item_calls": settings.item_calls, "round_items": settings.round_items, "compute": settings.compute}
+              "item_calls": settings.item_calls, "round_items": settings.round_items, "compute": settings.compute,
+              "estimate": settings.estimate}
     await self.run_log.start(log.RunStart(time=now(), task="", harness="v6", model=self.models.settings.model,
                                           settings={"level": settings.level, "context_limit": settings.context_limit,
                                                     "prices": vars(self.models.settings.prices),
@@ -217,6 +218,7 @@ class Run:
     # 2. Memory, filled by intake (no model calls), and the seeded first plan item.
     self.memory = Memory.open(settings.memory_dir)
     self.memory.compute = settings.compute   # PRD-10: calculations checked and tested against limits, only when on
+    self.memory.estimate = settings.estimate # PRD-15: check checks the estimate's records, only when on
     report = await run_intake(session, self.memory, session.workdir, IntakeSettings(time_limit_sec=settings.intake_sec))
     await self._note(f"intake: {report.files_listed} files, {report.files_extracted} extracted, "
                      f"{len(report.failures)} not read, {report.seconds:.0f} s")
@@ -237,7 +239,8 @@ class Run:
              f"{self.output}.\n\n")
     overview = where + make_overview(self.memory, settings.overview_tokens)
     packages = await list_packages(session)
-    self.openings = {kind: FixedOpening(instructions=instructions(kind, settings.task_mem_dir, settings.compute),
+    self.openings = {kind: FixedOpening(instructions=instructions(kind, settings.task_mem_dir, settings.compute,
+                                                                  settings.estimate),
                                         task_instruction=session.instruction, file_overview=overview,
                                         memory_schema=f"{self.memory.schema_text()}\n\n{RECORD_FIELDS}",
                                         tools=openai_tools(self.layer.list_tools()), task_packages=packages)

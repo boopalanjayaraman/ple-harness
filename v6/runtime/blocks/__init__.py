@@ -23,6 +23,9 @@
   geometry     distance, length, inside... distances, clearances, lengths, intersections, containment (Shapely)
   mapsearch    cheapest_path               cheapest path on a grid with blocked and extra-cost cells (networkx)
   properties   fluid_property, constant    fluid properties and physical constants (CoolProp, SciPy)
+  estimating   estimate, estimate_records  an estimate from records: lines, direct cost, markups in order, totals,
+                                           alternatives, life-cycle cost (PRD-15)
+  estimate_writer  write_estimate          the estimate into a workbook sheet, with live formulas (PRD-15)
 
 Imported lazily by name, so a script pays only for the blocks it uses.
 """
@@ -36,7 +39,8 @@ _WHERE = {"Q": "units", "ureg": "units", "known_unit": "units", "solve_equations
           "lookup": "tables", "select": "catalog", "NoneLeft": "catalog", "choose": "optimise",
           "evaluate_workbook": "spreadsheet", "distance": "geometry", "length": "geometry", "inside": "geometry",
           "intersects": "geometry", "cheapest_path": "mapsearch", "fluid_property": "properties",
-          "constant": "properties"}
+          "constant": "properties", "Traced": "entities", "estimate": "estimating", "estimate_records": "estimating", "EstimateError": "estimating",
+          "write_estimate": "estimate_writer"}
 
 
 def __getattr__(name: str) -> Any:
