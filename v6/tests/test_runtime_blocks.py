@@ -14,6 +14,7 @@
 
 """PRD-10's building blocks, each on a small synthetic case with a known answer."""
 
+import datetime
 import os
 import tempfile
 import unittest
@@ -82,6 +83,11 @@ class BlocksTest(unittest.TestCase):
     sheet["A1"], sheet["A2"], sheet["A3"], sheet["A4"] = 2, 3, "=A1*A2+1", "=SUM(A1:A3)"
     book.save(path)
     self.assertEqual(blocks.evaluate_workbook(path, ["Calc!A3", "A4"]), {"Calc!A3": 7.0, "A4": 12.0})
+    # A cell formatted as a date comes back as a date, as the workbook shows it.
+    sheet["B1"], sheet["B2"] = datetime.datetime(2026, 1, 5), "=B1+3"
+    sheet["B2"].number_format = "yyyy-mm-dd"
+    book.save(path)
+    self.assertEqual(blocks.evaluate_workbook(path, ["Calc!B2"]), {"Calc!B2": datetime.datetime(2026, 1, 8)})
 
   def test_geometry_and_the_cheapest_path_around_blocked_cells(self):
     self.assertAlmostEqual(blocks.distance((0, 0), [(3, -1), (3, 1)]), 3.0)

@@ -24,10 +24,15 @@ from typing import Any
 
 
 def evaluate_workbook(path: str, cells: list[str]) -> dict[str, Any]:
-  """Each cell ("Sheet!B7", or "B7" on the first sheet) evaluated from the workbook's formulas and values."""
+  """Each cell ("Sheet!B7", or "B7" on the first sheet) evaluated from the workbook's formulas and values. A cell the
+  workbook formats as a date comes back as a date (the engine gives Excel's day number, as for WORKDAY)."""
   import formulas  # pylint: disable=import-outside-toplevel
-  # 1. The workbook as a model, calculated.
+  import openpyxl  # pylint: disable=import-outside-toplevel
+  from openpyxl.styles.numbers import is_date_format  # pylint: disable=import-outside-toplevel
+  from openpyxl.utils.datetime import from_excel  # pylint: disable=import-outside-toplevel
+  # 1. The workbook as a model, calculated; its cells' formats, to tell dates.
   solution = formulas.ExcelModel().loads(path).finish().calculate()
+  book = openpyxl.load_workbook(path)
 
   # 2. Each cell asked for, matched by sheet and cell (the engine names them "'[book]SHEET'!B7").
   values = {}
@@ -38,7 +43,11 @@ def evaluate_workbook(path: str, cells: list[str]) -> dict[str, Any]:
       if len(where) == 2 and where[1].upper() == address.upper() and (not sheet or where[0].upper().endswith(
           sheet.upper().strip("'") + "'")):
         found = value.value
-        values[cell] = found.tolist()[0][0] if hasattr(found, "tolist") else found
+        found = found.tolist()[0][0] if hasattr(found, "tolist") else found
+        target = book[sheet.strip("'")] if sheet else book.worksheets[0]
+        if isinstance(found, (int, float)) and is_date_format(target[address].number_format):
+          found = from_excel(found)
+        values[cell] = found
         break
     else:
       raise KeyError(f"cell {cell} not found in the workbook")
