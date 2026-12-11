@@ -43,9 +43,10 @@ from .entities import (ActionEntry, AppAction, Calculation, Decision, Deliverabl
                        PrecedenceNone, QueryResult, RecordResult, RecordView, Reference, Requirement, SearchHit, SearchQuery, Source, ViewFiles,
                        WorkItem)
 from .requirement_rules import requirement_problems
-from .limits import limits_problems
+from .limits import as_number, limits_problems
 from .source_text import NUMBER_DIFFERS, find_source_text
 from .fact_conflicts import fact_conflicts
+from .limit_tests import test_limits
 from .plan import LIST_FIELDS, as_list, item_from_row, next_plan_item, next_ready, plan_order
 from .source_check import check_quote, find_document
 
@@ -72,6 +73,7 @@ class Memory:
     self.folder = folder
     self.conn = conn
     self.fts = fts   # whether FTS5 is available; else search scans
+    self.compute = False   # the computation runtime is on (PRD-10, V6_COMPUTE): calculations checked and tested
 
   @classmethod
   def open(cls, folder: str) -> Memory:
@@ -221,10 +223,15 @@ class Memory:
       notes.append(f"{NUMBER_DIFFERS}: the quote's {', '.join(match.numbers)} is not in the page's words "
                    f"\"{match.text}\" (kept as source_text). Check the number against the page, and update the "
                    "record if it is wrong")
-    return limits_problems(requirement.limits, requirement.source_text), notes
+    problem = limits_problems(requirement.limits, requirement.source_text)
+    if not problem and self.compute and requirement.limits and not known_unit(requirement.limits.get("unit", "")):
+      problem = f"limits unit {requirement.limits.get('unit')!r} is not a known unit (e.g. A, kV, ft, degC, USD/h)"
+    return problem, notes
 
   def _source_problem(self, record: AnyRecord) -> str:
     """"" when the record's quotes are at their sources (or it needs none); else the reason."""
+    if isinstance(record, Calculation) and self.compute:
+      return self._calculation_problem(record)
     if isinstance(record, Fact):
       return check_quote(self.conn, record.source.document, record.source.page, record.quote)
     if isinstance(record, Finding):
@@ -249,6 +256,19 @@ class Memory:
       if doc_id is None:
         return reason
       return check_quote(self.conn, record.source.document, record.source.page, record.quote)
+    return ""
+
+  def _calculation_problem(self, calculation: Calculation) -> str:
+    """The source check for a calculation, which has no quote (PRD-10 revision item 2): its inputs are recorded, its
+    script is named, and a number has a known unit."""
+    missing = [i for i in calculation.inputs if not self.conn.execute(
+        "SELECT 1 FROM records WHERE id = ? AND current = 1", (i,)).fetchone()]
+    if missing:
+      return f"inputs not recorded: {', '.join(missing)} (record each input as a fact first, then name its id)"
+    if not str(calculation.script).strip():
+      return "name the script that computed it (its file, or solve)"
+    if as_number(calculation.result) is not None and not known_unit(calculation.unit or "dimensionless"):
+      return f"unit {calculation.unit!r} is not a known unit (e.g. A, kV, ft, degC, USD, USD/h; or dimensionless)"
     return ""
 
   # ------------------------------------------------------------------ precedence
@@ -303,6 +323,8 @@ class Memory:
       return []
     if isinstance(record, Fact):
       return self._fact_conflicts(record_id, record)
+    if isinstance(record, Calculation) and self.compute:
+      return test_limits(self, record_id, record)
     return []
 
   def _fact_conflicts(self, record_id: str, fact: Fact) -> list[str]:
@@ -591,6 +613,13 @@ class Memory:
 
 
 # ---------------------------------------------------------------------------------------------- helpers
+def known_unit(text: str) -> bool:
+  """Whether the units registry knows the unit; loaded only when used (the runtime is on), so a run with it off
+  never imports pint."""
+  from ..runtime.blocks.units import known_unit as registry_knows  # pylint: disable=import-outside-toplevel
+  return registry_knows(text)
+
+
 def fts_terms(words: str) -> str:
   """The words as an FTS5 query: each one quoted (so "3-2.11" or "and" are searched as text), all required."""
   return " ".join('"' + w.replace('"', '""') + '"' for w in words.split())

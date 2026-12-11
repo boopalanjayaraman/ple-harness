@@ -39,13 +39,14 @@ from typing import Any
 from ..memory import bridges
 from ..memory.entities import ActionEntry, ErrorEntry
 from ..memory.memory import Memory
-from . import app, check, finish, get, list_records, look, plan, query, read, record, run, scaffold, search, write
+from . import app, check, finish, get, list_records, look, plan, query, read, record, run, scaffold, search, solve, write
 from .entities import ToolContext, ToolOutput, ToolResult, ToolSpec
 
 CAP_TOKENS = 1500
 CHARS_PER_TOKEN = 4
 PREVIEW_LINES = 20
-HARNESS_TOOLS = (run, read, search, get, list_records, query, look, write, scaffold, record, plan, check, finish)
+HARNESS_TOOLS = (run, read, search, get, list_records, query, look, write, scaffold, record, plan, check, finish, solve)
+COMPUTE_TOOLS = ("solve",)   # offered only with the computation runtime on (PRD-10)
 REFUSED = "not allowed in this stretch"   # a refusal is answered, but opens no error: nothing failed
 NOT_IN = {"plan": {"run": "the plan step does not run commands: make it a step of a plan item",
                    "write": "the plan step does not write files: make it a step of a plan item",
@@ -58,11 +59,11 @@ NOT_IN = {"plan": {"run": "the plan step does not run commands: make it a step o
 class ToolLayer:
 
   def __init__(self, session: Any, memory: Memory, workspace: str, task_root: str, output_paths: list[str],
-               agent_mem_root: str = bridges.ROOT, task_folder: str = ""):
+               agent_mem_root: str = bridges.ROOT, task_folder: str = "", settings: Any = None):
     """workspace: the memory folder (artifacts/ goes there); task_root: the task's folder in its container;
     output_paths: where writes are allowed in the task's container; agent_mem_root: the scripts' folder there."""
     self.ctx = ToolContext(session=session, memory=memory, workspace=workspace, task_root=task_root, task_folder=task_folder or task_root,
-                           output_paths=list(output_paths), agent_mem_root=agent_mem_root)
+                           output_paths=list(output_paths), agent_mem_root=agent_mem_root, settings=settings)
     self.tools = {module.SPEC.name: module for module in HARNESS_TOOLS}
     self.app_specs: list[ToolSpec] = []
     self.saved = 0   # artifacts saved so far, for unique names
@@ -72,8 +73,9 @@ class ToolLayer:
     self.ctx.mode, self.ctx.round, self.ctx.pass_name = mode, round_number, pass_name
 
   def list_tools(self) -> list[ToolSpec]:
-    """Every tool's name, one-line description and input fields, in a fixed order."""
-    return [module.SPEC for module in HARNESS_TOOLS] + self.app_specs
+    """Every tool's name, one-line description and input fields, in a fixed order (solve only with the runtime on)."""
+    compute = self.ctx.settings is not None and self.ctx.settings.compute
+    return [m.SPEC for m in HARNESS_TOOLS if compute or m.SPEC.name not in COMPUTE_TOOLS] + self.app_specs
 
   def register_app_tools(self, app_tools: list[dict[str, Any]]) -> list[ToolSpec]:
     """Adds the session's app tools under their app's name; called once, before the first call (app tools are not
@@ -119,8 +121,10 @@ class ToolLayer:
     if not results:
       return ""
     rejected = [r.reason for r in results if not r.accepted]
+    notes = [n for r in results if r.accepted for n in r.notes]   # a failed limit, a possible conflict: told at once
     note = f"\n[memory outbox: {len(results) - len(rejected)} records added"
-    return note + (f", {len(rejected)} rejected: " + "; ".join(rejected[:5]) + "]" if rejected else "]")
+    note += (f", {len(rejected)} rejected: " + "; ".join(rejected[:5])) if rejected else ""
+    return note + ("; notes: " + "; ".join(notes[:5]) if notes else "") + "]"
 
   def _capped(self, output: ToolOutput, name: str, step: int) -> ToolResult:
     """The result as the model gets it: whole when small; else the first lines, the size and the saved file."""

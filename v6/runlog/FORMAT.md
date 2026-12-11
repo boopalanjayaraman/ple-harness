@@ -21,6 +21,7 @@ a dev tool, imports the reader (`reader.py`) from here.
 | `model_call` | every call to the model | `ModelCall` |
 | `tool_call` | every tool call | `ToolCall` |
 | `plan` | after the plan step, after a send-back or a re-plan, at the end of pass 1 and of each round's work, at the run's end | `PlanRecord` |
+| `solve` | every `solve` call (PRD-10, with V6_COMPUTE on) | `SolveRecord` |
 | `budget` | budgets set (run start), pass 1 start and end, each improvement round's start, final assembly, the code fallback | `BudgetRecord` |
 | `run_end` | last line written by the harness | `RunEnd` |
 | `graded` | appended by the local scoring tool after grading | `Graded` |

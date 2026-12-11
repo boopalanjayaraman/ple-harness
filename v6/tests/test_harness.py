@@ -537,6 +537,22 @@ class LoopTest(unittest.TestCase):
     self.assertEqual((items["plan-1"].status, items["plan-1"].carried), ("blocked", 1))
     self.assertEqual(contents.end.outcome, "no progress")
 
+  def test_with_the_runtime_on_a_solve_call_reaches_the_run_log(self):
+    task = Task()
+    task.env["V6_COMPUTE"] = "1"
+    script = task.good_plan() + [call("work", ("solve", {"purpose": "a check", "work_item": "W01",
+                                                         "script": "RESULT['span'] = Q(12, 'ft').to('m')"}))]
+    _, contents = task.run(script)
+    self.assertEqual(len(contents.solves), 1)
+    record = contents.solves[0]
+    work = next(c for c in contents.calls if c.role == "work")
+    self.assertEqual((record.status, record.call_id, record.step_kind, record.plan_item, record.calculation_ids),
+                     ("ok", work.call_id, "work", "plan-1", ["calc-1"]))
+    system = str(reader.rebuild_request(contents, work.call_id)[0]["content"])
+    self.assertIn("Calculate in code, never in your head", system)
+    self.assertIn("solve", [t["function"]["name"] for t in contents.tool_lists[work.tools_id]])
+    self.assertTrue(contents.start.settings["compute"])
+
   def test_the_first_plan_item_is_settling_precedence(self):
     task = Task()
     _, contents = task.run([answer("plan")])

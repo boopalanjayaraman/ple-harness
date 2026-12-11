@@ -24,6 +24,7 @@ from .model_call import ModelCall
 from .plan_record import PlanRecord
 from .run_end import RunEnd
 from .run_start import RunStart
+from .solve_record import SolveRecord
 from .tool_call import ToolCall
 
 
@@ -37,6 +38,7 @@ class RunLogContents:
   builds: list[ContextBuild] = field(default_factory=list)
   plans: list[PlanRecord] = field(default_factory=list)
   budgets: list[BudgetRecord] = field(default_factory=list)
+  solves: list[SolveRecord] = field(default_factory=list)
   messages: dict[str, dict[str, Any]] = field(default_factory=dict)       # message id -> message
   tool_lists: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
   end: RunEnd | None = None

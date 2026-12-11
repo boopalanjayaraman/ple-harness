@@ -36,7 +36,7 @@ import os
 import uuid
 from typing import Any
 
-from .entities import BudgetRecord, ContextBuild, Graded, ModelCall, PlanRecord, RunEnd, RunStart, ToolCall
+from .entities import BudgetRecord, ContextBuild, Graded, ModelCall, PlanRecord, RunEnd, RunStart, SolveRecord, ToolCall
 
 FORMAT_VERSION = 4
 RUN_END_PREFIX = "runlog run_end "   # a run end sent as a progress message, when the log can't take it
@@ -140,6 +140,12 @@ class RunLog:
       budget.chosen = [{"item_id": c.get("item_id", ""), "cap": c.get("cap", 0)} for c in budget.chosen]
       budget.note = ""
     await self._write("budget", budget)
+
+  async def solve(self, solve: SolveRecord) -> None:
+    """Writes one solve record; in a submission its numbers, ids, status and durations only."""
+    if not self._content_allowed:
+      solve.purpose, solve.inputs, solve.results, solve.printed, solve.script, solve.diagnostics = "", [], [], "", "", ""
+    await self._write("solve", solve)
 
   async def end(self, end: RunEnd) -> None:
     """Writes the run_end record, with the totals of the model calls this writer wrote."""

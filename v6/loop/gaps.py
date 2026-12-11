@@ -39,7 +39,7 @@ Decisions:
 from __future__ import annotations
 
 from ..deliverables.entities import CheckReport, DeliverableSpec, UntracedNumber
-from ..memory.entities import FactConflict, PlanChange, PlanItem
+from ..memory.entities import FactConflict, PlanChange, PlanItem, StaleCalculation
 from ..memory.memory import Memory
 from .entities import Gap
 from .plan_check import deliverable_parts, norm
@@ -66,7 +66,8 @@ STEPS = ["find what is missing with check, search, list and query", "record what
 
 
 def code_gaps(memory: Memory, spec: DeliverableSpec, report: CheckReport, blank: list[str],
-              untraced: list[UntracedNumber] | None = None, conflicts: list[FactConflict] | None = None) -> list[Gap]:
+              untraced: list[UntracedNumber] | None = None, conflicts: list[FactConflict] | None = None,
+              stale: list[StaleCalculation] | None = None) -> list[Gap]:
   """The gaps code finds, in the order of KINDS."""
   gaps = [Gap("blank part", f"{part} is blank or on placeholders", part=part, from_code=True) for part in blank]
 
@@ -94,6 +95,13 @@ def code_gaps(memory: Memory, spec: DeliverableSpec, report: CheckReport, blank:
     gaps.append(Gap("untraced number", f"{work_item or 'the task'}: {len(numbers)} numbers in the deliverable that no "
                     f"calculation or fact produced (calculate each in code and record it, or record the fact it comes "
                     f"from): {shown}", work_item=work_item, from_code=True))
+
+  # 2a. Stale calculations (PRD-10): their inputs changed and no re-run replaced them; ranked with the untraced
+  #     numbers, since the deliverable's value no longer follows from the records.
+  for calc in stale or []:
+    gaps.append(Gap("untraced number", f"{calc.work_item or 'the task'}: {calc.calculation_id} ({calc.name}) is "
+                    f"stale: {', '.join(calc.changed)} changed since; calculate it again and update the deliverable",
+                    work_item=calc.work_item, from_code=True))
 
   # 3. Findings: none recorded, and facts that disagree (D-71; the model decides whether they conflict).
   for problem in report.problems:

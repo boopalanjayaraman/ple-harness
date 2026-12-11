@@ -42,6 +42,13 @@ class LoopSettings:
   final_calls: int = 8              # F: final assembly's calls, always kept (D-56)
   round_items: int = 3              # the "top few" gaps worked in each improvement round (D-59's example: three)
   no_progress_rounds: int = 2       # improvement rounds in a row closing no gap before the run ends (D-60)
+  compute: bool = False             # V6_COMPUTE=1: the computation runtime (PRD-10): solve, calculations checked and
+                                    # tested against limits, stale re-runs. Off by default, so a holdout can be scored
+                                    # without it; the dev scoring tool turns it on.
+  solve_cpu_sec: int = 90           # one solve script's CPU seconds at most
+  solve_wall_sec: int = 120         # ... and seconds by the clock
+  solve_memory_mb: int = 1536       # ... and memory (the serve container has 4 GB)
+  solve_output_chars: int = 4000    # ... and printed output kept
   call_usd: float = 0.04            # V6_CALL_USD: a call's cost until the run has its own average (Dec 10: $0.036
                                     # a call, the plan step $0.043); turns pass 1's money ceiling into calls
 
@@ -55,4 +62,5 @@ class LoopSettings:
                plan_calls=int(env("V6_PLAN_CALLS") or 6), plan_share=float(env("V6_PLAN_SHARE") or 0.08),
                item_calls=int(env("V6_ITEM_CALLS") or 15), review_calls=int(env("V6_REVIEW_CALLS") or 8),
                work_stop_sec=float(env("V6_WORK_STOP_SEC") or 15300),
-               run_end_sec=float(env("V6_RUN_END_SEC") or 16200), call_usd=float(env("V6_CALL_USD") or 0.04))
+               run_end_sec=float(env("V6_RUN_END_SEC") or 16200), call_usd=float(env("V6_CALL_USD") or 0.04),
+               compute=env("V6_COMPUTE") == "1")

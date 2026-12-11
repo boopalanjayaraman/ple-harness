@@ -31,3 +31,5 @@ class ToolContext:
   mode: str = "work"              # the stretch: plan, work, review or final (what the tools allow, how finish behaves)
   round: int = 0                  # the improvement round (0 for pass 1)
   pass_name: str = ""             # the pass items added now belong to: "draft", "round N" ("" in a review)
+  settings: Any = None            # the loop's settings (LoopSettings): the computation runtime's switch and limits
+  solve_records: list[Any] = field(default_factory=list)   # solve calls made, for the loop to write to the run log

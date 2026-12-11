@@ -24,8 +24,9 @@ from .plan_record import PlanRecord
 from .run_end import RunEnd
 from .run_log_contents import RunLogContents
 from .run_start import RunStart
+from .solve_record import SolveRecord
 from .tool_call import ToolCall
 from .tool_list_entry import ToolListEntry
 
-__all__ = ["BudgetRecord", "ContextBuild", "ContextCut", "Graded", "MessageEntry", "ModelCall", "PlanRecord", "RunEnd", "RunLogContents", "RunStart",
+__all__ = ["BudgetRecord", "ContextBuild", "ContextCut", "Graded", "MessageEntry", "ModelCall", "PlanRecord", "RunEnd", "RunLogContents", "RunStart", "SolveRecord",
            "ToolCall", "ToolListEntry"]

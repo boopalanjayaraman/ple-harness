@@ -101,6 +101,7 @@ from .loop.versions import best_version, restore_version, save_version
 from .memory.bridges import install_helper
 from .memory.entities import PlanChange, PlanItem
 from .memory.fact_conflicts import fact_conflicts
+from .memory.stale import stale_calculations
 from .memory.memory import Memory
 from .memory.precedence_plan import seed_precedence_item
 from .memory.record_fields import RECORD_FIELDS
@@ -110,6 +111,7 @@ from .runlog.memory_copy import copy_memory
 from .runlog.work_copy import copy_work
 from .runlog.writer import RunLog, now
 from .tools.layer import ToolLayer, openai_tools
+from .tools.solve import rerun_solve
 
 V6 = os.path.dirname(os.path.abspath(__file__))
 CONTENT_SWITCH = os.path.join(V6, "dev_trace.json")   # git-ignored: only a dev entry copy has it
@@ -168,6 +170,7 @@ class Run:
     self.requirements_seen = 0   # the last requirement version the register was written from
     self.findings_seen = 0       # the last finding version the findings list was written from
     self.names_sent: set[str] = set()   # cited names already sent to the model to resolve (once each)
+    self.reruns_tried: set[tuple[str, int]] = set()   # stale solve results re-run, by calculation and input change
     self.requirements_raised = False
 
   async def go(self) -> str:
@@ -202,7 +205,7 @@ class Run:
     limits = {"usd_limit": self.models.settings.usd_limit, "work_stop_sec": settings.work_stop_sec,
               "run_end_sec": settings.run_end_sec, "pass1_share": settings.pass1_share,
               "pass1_overrun": settings.pass1_overrun, "final_calls": settings.final_calls,
-              "item_calls": settings.item_calls, "round_items": settings.round_items}
+              "item_calls": settings.item_calls, "round_items": settings.round_items, "compute": settings.compute}
     await self.run_log.start(log.RunStart(time=now(), task="", harness="v6", model=self.models.settings.model,
                                           settings={"level": settings.level, "context_limit": settings.context_limit,
                                                     "prices": vars(self.models.settings.prices),
@@ -213,6 +216,7 @@ class Run:
 
     # 2. Memory, filled by intake (no model calls), and the seeded first plan item.
     self.memory = Memory.open(settings.memory_dir)
+    self.memory.compute = settings.compute   # PRD-10: calculations checked and tested against limits, only when on
     report = await run_intake(session, self.memory, session.workdir, IntakeSettings(time_limit_sec=settings.intake_sec))
     await self._note(f"intake: {report.files_listed} files, {report.files_extracted} extracted, "
                      f"{len(report.failures)} not read, {report.seconds:.0f} s")
@@ -223,7 +227,7 @@ class Run:
     folder = task_folder(self.memory, session.workdir)   # the working folder, or the subfolder holding the files
     self.output = f"{folder}/output"
     self.layer = ToolLayer(session, self.memory, settings.memory_dir, session.workdir, [self.output],
-                           agent_mem_root=settings.task_mem_dir, task_folder=folder)
+                           agent_mem_root=settings.task_mem_dir, task_folder=folder, settings=settings)
     if getattr(session, "mcp_servers", None):
       await self._note("this task offers app tools; they are not available in this build")
 
@@ -233,7 +237,7 @@ class Run:
              f"{self.output}.\n\n")
     overview = where + make_overview(self.memory, settings.overview_tokens)
     packages = await list_packages(session)
-    self.openings = {kind: FixedOpening(instructions=instructions(kind, settings.task_mem_dir),
+    self.openings = {kind: FixedOpening(instructions=instructions(kind, settings.task_mem_dir, settings.compute),
                                         task_instruction=session.instruction, file_overview=overview,
                                         memory_schema=f"{self.memory.schema_text()}\n\n{RECORD_FIELDS}",
                                         tools=openai_tools(self.layer.list_tools()), task_packages=packages)
@@ -411,8 +415,9 @@ class Run:
     spec = await self._spec()
     report = await check(spec, self.session, self.memory)
     untraced = await untraced_numbers(spec, self.memory, self.session, self.settings.memory_dir)
+    stale = stale_calculations(self.memory.conn) if self.settings.compute else []
     return code_gaps(self.memory, spec, report, await blank_parts(spec, self.session), untraced,
-                     fact_conflicts(self.memory.conn))
+                     fact_conflicts(self.memory.conn), stale)
 
   async def _gaps(self) -> list[Gap]:
     """The ranked gaps: code's, with the plan's unfinished and proposed items; items made for gaps now gone closed."""
@@ -491,7 +496,8 @@ class Run:
                      budget_left: Any, round_number: int = 0) -> str:
     """Calls until the stretch ends; gives back why it ended."""
     self.layer.set_stretch(stretch.mode, round_number, self.pass_name)
-    self.now = {"stretch": stretch.label, "round": round_number, "pass": self.pass_name}
+    self.now = {"stretch": stretch.label, "round": round_number, "pass": self.pass_name, "phase": stretch.phase,
+                "item": stretch.item_id}
     self.last_text = ""
     calls, nudges = 0, 0
     while True:
@@ -651,8 +657,11 @@ class Run:
       if result is not None and result.finished:
         finished = True
         self.final_message = result.final_message or self.final_message
+    await self._log_solves(call_id)
     await self._register_if_changed()
     await self._findings_if_changed()
+    if self.settings.compute:
+      await self._rerun_stale()
     if self.layer.ctx.mode == "work":
       await self._resolve_cited_names()
     return finished
@@ -691,6 +700,26 @@ class Run:
     if result.file:
       await self._note(f"register: {result.rows} rows written to {result.file}, {result.left_out} left out"
                        + (f"; {result.note}" if result.note else ""))
+
+  async def _log_solves(self, call_id: str) -> None:
+    """The solve calls of this model call written to the run log, with their stretch (PRD-9's solve record)."""
+    for record in self.layer.ctx.solve_records:
+      record.call_id, record.step_kind = call_id, self.now.get("phase", "")
+      record.plan_item, record.round = self.now.get("item", ""), self.now.get("round", 0)
+      await self.run_log.solve(record)
+    self.layer.ctx.solve_records.clear()
+
+  async def _rerun_stale(self) -> None:
+    """Stale solve results re-run by code with their inputs as they are now (PRD-10 requirement 3), once per change;
+    one that fails, or a script's own calculation, stays stale and is ranked as a gap."""
+    for stale in stale_calculations(self.memory.conn):
+      key = (stale.calculation_id, stale.inputs_row)
+      if not stale.script.startswith("solve:") or key in self.reruns_tried:
+        continue
+      self.reruns_tried.add(key)
+      result = await rerun_solve(self.memory, self.session, self.settings.memory_dir, self.session.workdir,
+                                 self.settings, stale.script.split(":", 1)[1])
+      await self._note(f"re-ran {stale.calculation_id} after {', '.join(stale.changed)} changed: {result.status}")
 
   async def _findings_if_changed(self) -> None:
     """The findings list rewritten from the records when the findings changed since it was last written (D-52)."""

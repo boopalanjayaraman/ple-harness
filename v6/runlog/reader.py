@@ -24,7 +24,7 @@ import dataclasses
 import json
 from typing import Any
 
-from .entities import (BudgetRecord, ContextBuild, ContextCut, Graded, ModelCall, PlanRecord, RunEnd, RunLogContents, RunStart,
+from .entities import (BudgetRecord, ContextBuild, SolveRecord, ContextCut, Graded, ModelCall, PlanRecord, RunEnd, RunLogContents, RunStart,
                        ToolCall)
 
 # OpenTelemetry names back to the entities' field names.
@@ -82,6 +82,8 @@ def read_log(path: str) -> RunLogContents:
       contents.calls.append(ModelCall(**fields_for(ModelCall, record)))
     elif kind == "tool_call":
       contents.tools.append(ToolCall(**fields_for(ToolCall, record)))
+    elif kind == "solve":
+      contents.solves.append(SolveRecord(**fields_for(SolveRecord, record)))
     elif kind == "budget":
       contents.budgets.append(BudgetRecord(**fields_for(BudgetRecord, record)))
     elif kind == "plan":

@@ -23,6 +23,7 @@
     {"name": "plan", "arguments": {"action": "update", "id": "plan-1", "fields": {"status": "done"}}}]},
   {"phase": "work", "tool_calls": [
     {"name": "run", "arguments": {"command": "ls; python3 --version"}},
+    {"name": "solve", "arguments": {"purpose": "test model: a unit conversion", "work_item": "W01", "script": "RESULT['span'] = Q(12, 'ft').to('m')"}},
     {"name": "record", "arguments": {"kind": "decision", "fields": {"question": "test model: which folder", "choice": "output", "reason": "the instruction names it"}}},
     {"name": "plan", "arguments": {"action": "update", "id": "plan-3", "fields": {"status": "done", "note": "folder listed"}}}]},
   {"phase": "work", "tool_calls": [

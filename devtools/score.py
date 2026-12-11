@@ -42,6 +42,9 @@ Decisions:
     comparison to them.
   - Each task's summary also holds a per-item report (devtools/item_report.py) from the grader's output files and the
     deliverable; table.md opens with the failed checks counted by cause, then the per-item table.
+  - New harness parts behind a setting that is off by default (v6: the computation runtime, V6_COMPUTE, PRD-10) are
+    turned on for dev runs; a holdout gate run leaves them off unless --features on, so a holdout can be scored
+    "before" and "after" a part.
   - A run end the harness had to send as a progress message (after a platform cancel it can't write files) is put
     back into its run log from the trial's progress log (v6 runlog/writer.py, RUN_END_PREFIX).
   - The graded deliverables are copied next to each run log (<run_id>.deliverables/), so the run log, the memory copy
@@ -197,6 +200,7 @@ def add_items(summary: dict, run_dir: pathlib.Path) -> None:
     row["register"] = asdict(register_figures(trial))
 
 
+FEATURES = ("COMPUTE",)   # the settings of harness parts that are off by default (v6: PRD-10's runtime)
 RUN_END_PREFIX = "runlog run_end "   # as v6/runlog/writer.py sends it
 
 
@@ -250,6 +254,8 @@ def main() -> int:
   ap.add_argument("--report", type=pathlib.Path, metavar="RUN", help="write the per-item report of a run on disk")
   ap.add_argument("--kit", type=pathlib.Path, default=HERE.parent / "ple")
   ap.add_argument("--tasks-dir", type=pathlib.Path, default=HERE.parent / "dataset" / "tasks")
+  ap.add_argument("--features", choices=["on", "off"], default="",
+                  help="the harness parts behind a setting (v6: V6_COMPUTE): on for dev runs, off for a holdout gate")
   ap.add_argument("--holdout-gate", action="store_true",
                   help="score holdout tasks for a before/after gate (owner's go only): scores kept, nothing else")
   args = ap.parse_args()
@@ -313,6 +319,9 @@ def main() -> int:
     env = {"HARNESS": version, prefix + "LOG_DIR": f"/logs/agent/{version}"}
     if args.model == "test":
       env.update({prefix + "MODEL": "replay", prefix + "REPLAY_FILE": replay})
+    features = args.features or ("off" if args.holdout_gate else "on")
+    if features == "on":
+      env.update({prefix + name: "1" for name in FEATURES})
     if args.spend_limit:   # the harness stops this task once it has spent what is left
       env[prefix + "USD_LIMIT"] = f"{left:.4f}"
       env[prefix + "PRICES"] = args.prices

@@ -51,10 +51,12 @@ def note_fact(name: str, value: Any, unit: str, document: str, page: str, quote:
 
 
 def note_calculation(name: str, result: Any, unit: str, inputs: list[str], script: str, function: str = "",
-                     work_item: str = "") -> None:
-  """A computed result, with the facts it used (their ids) and the script that made it."""
+                     work_item: str = "", requirements: list[str] | None = None) -> None:
+  """A computed result, with the facts it used (their ids), the script that made it, and the ids of the requirements
+  it applies (each tested against its limits when recorded)."""
   _write("calculation", {"name": name, "result": str(result), "unit": unit, "inputs": list(inputs),
-                         "script": script, "function": function, "work_item": work_item})
+                         "script": script, "function": function, "work_item": work_item,
+                         "requirements": list(requirements or [])})
 
 
 def load_memory() -> dict:
