@@ -27,3 +27,4 @@ class AlternativeCost:
   markups: list[Any]                      # its MarkupCosts, in order
   total: Any                              # direct cost plus every markup
   life_cycle: Any                         # present value over the study period (None when not asked)
+  permitted: str = ""                     # the decision record that permits it ("" when none does)

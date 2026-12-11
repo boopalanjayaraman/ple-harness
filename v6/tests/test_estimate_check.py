@@ -25,7 +25,10 @@ import openpyxl
 
 from v6.deliverables.estimate_check import estimate_problems
 from v6.entities import LoopSettings
-from v6.memory.entities import Calculation, Document, Fact, Page, Requirement, Source
+from v6.deliverables.entities import CheckReport, DeliverableSpec
+from v6.loop.gaps import code_gaps
+from v6.memory.entities import (Calculation, Decision, DeliverableEntry, Document, Fact, Page, PrecedenceNone,
+                                Requirement, Source)
 from v6.memory.memory import Memory
 from v6.tests.local_session import LocalSession
 from v6.tools.layer import ToolLayer
@@ -104,8 +107,8 @@ class EstimateThroughSolveTest(unittest.TestCase):
 class EstimateCheckTest(unittest.TestCase):
 
   def add(self, task, name, result, unit="USD", inputs=(), work_item="W01"):
-    task.memory.add_record(Calculation(name=name, result=str(result), unit=unit, script="solve:x", inputs=list(inputs),
-                                       work_item=work_item, tag="estimate"))
+    return task.memory.add_record(Calculation(name=name, result=str(result), unit=unit, script="solve:x",
+                                              inputs=list(inputs), work_item=work_item, tag="estimate")).record_id
 
   def test_roll_ups_rate_sources_and_recommendations_are_checked(self):
     task = Task()
@@ -114,16 +117,62 @@ class EstimateCheckTest(unittest.TestCase):
     self.add(task, "estimate/A/markup/overhead/base", 2900)
     self.add(task, "estimate/A/markup/overhead", 300, inputs=["req-2"])        # 10 % of 2,900 is 290
     self.add(task, "estimate/A/total", 3200)
+    bare = task.memory.add_record(Calculation(name="a rate typed in", result="10", unit="%", script="s.py")).record_id
     self.add(task, "estimate/B/line/MH-1/direct", 500, inputs=["fact-1"])
     self.add(task, "estimate/B/direct", 500)
     self.add(task, "estimate/B/markup/overhead/base", 500)
-    self.add(task, "estimate/B/markup/overhead", 50, inputs=["calc-1"])        # a calculation is no rate source
+    self.add(task, "estimate/B/markup/overhead", 50, inputs=[bare])            # a calculation with no inputs
     self.add(task, "estimate/B/total", 550)
-    kinds = sorted((p.kind, p.detail.split(":")[0]) for p in estimate_problems(task.memory))
+    problems = estimate_problems(task.memory)
+    kinds = sorted((p.kind, p.detail.split(":")[0]) for p in problems)
     self.assertEqual(kinds, [("estimate rate source", "estimate/B/markup/overhead"),
                              ("estimate recommendation", "W01 has 2 alternatives (A, B) and no recommendation"),
                              ("estimate roll-up", "A"), ("estimate roll-up", "estimate/A/markup/overhead")])
-    self.assertTrue(all(p.blocking for p in estimate_problems(task.memory)))   # so they rank as gaps
+
+  def test_a_calculation_is_a_rate_source_when_its_inputs_are_recorded(self):
+    task = Task()
+    derived = task.memory.add_record(Calculation(name="burdened rate", result="10", unit="%", script="s.py",
+                                                 inputs=["req-2"])).record_id
+    self.add(task, "estimate/A/line/TR-1/direct", 1000, inputs=["fact-1"])
+    self.add(task, "estimate/A/direct", 1000, inputs=["fact-1"])
+    self.add(task, "estimate/A/markup/overhead/base", 1000)
+    self.add(task, "estimate/A/markup/overhead", 100, inputs=[derived])
+    self.add(task, "estimate/A/total", 1100)
+    self.assertEqual(estimate_problems(task.memory), [])
+
+  def test_a_recommendation_needs_a_permitted_alternative_and_a_decision_naming_requirements(self):
+    task = Task()
+    for alt in ("A", "B"):
+      self.add(task, f"estimate/{alt}/line/L/direct", 100, inputs=["fact-1"])
+      self.add(task, f"estimate/{alt}/direct", 100, inputs=["fact-1"])
+      self.add(task, f"estimate/{alt}/total", 100)
+    self.add(task, "estimate/W01/recommended", "none permitted", unit="")
+    self.assertIn("W01: no alternative is recorded as permitted",
+                  " ".join(p.detail for p in estimate_problems(task.memory)))
+    bare = task.memory.add_record(Decision(question="is A permitted", choice="yes", reason="it fits")).record_id
+    self.add(task, "estimate/A/permitted", bare, unit="", inputs=[bare])
+    self.add(task, "estimate/W01/recommended", "A", unit="", inputs=[bare])
+    self.assertIn(f"A is permitted by {bare}, which is not a recorded decision naming the requirements",
+                  " ".join(p.detail for p in estimate_problems(task.memory)))
+    named = task.memory.add_record(Decision(question="is A permitted", choice="yes", reason="meets req-1",
+                                            requirements=["req-1"])).record_id
+    self.add(task, "estimate/A/permitted", named, unit="", inputs=[named])
+    self.add(task, "estimate/W01/recommended", "A", unit="", inputs=[named])
+    self.assertEqual(estimate_problems(task.memory), [])
+
+  def test_estimate_problems_rank_as_gaps_but_dont_block_finish(self):
+    task = Task()
+    self.add(task, "estimate/A/line/L/direct", 100, inputs=["fact-1"])
+    self.add(task, "estimate/A/direct", 90, inputs=["fact-1"])
+    self.add(task, "estimate/A/total", 90)
+    problems = estimate_problems(task.memory)
+    self.assertTrue(problems and not any(p.blocking for p in problems))
+    gaps = code_gaps(task.memory, DeliverableSpec(), CheckReport(problems=problems), [])
+    self.assertEqual([g.kind for g in gaps], ["hard requirement"])
+    task.memory.add_record(PrecedenceNone(reason="one basis"))
+    task.memory.set_deliverable(DeliverableEntry(name=task.book, format="xlsx", expected={}))
+    done = asyncio.run(task.layer.call("finish", {"final_message": "priced"}, 1, "c1"))
+    self.assertTrue(done.finished, done.preview)
 
 
 if __name__ == "__main__":

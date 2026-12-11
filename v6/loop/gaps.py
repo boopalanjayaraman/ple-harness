@@ -82,7 +82,8 @@ def code_gaps(memory: Memory, spec: DeliverableSpec, report: CheckReport, blank:
     gaps.append(Gap("hard requirement", f"{where} fails {len(ids)} hard requirements: {', '.join(ids[:8])}",
                     work_item=work_item, from_code=True))
   for problem in report.problems:
-    if problem.blocking and problem.kind not in BLANK_PROBLEMS + REGISTER_NOTES + FINDING_PROBLEMS:
+    ranked = problem.blocking or problem.output == "estimate"   # an estimate problem ranks without blocking finish
+    if ranked and problem.kind not in BLANK_PROBLEMS + REGISTER_NOTES + FINDING_PROBLEMS:
       gaps.append(Gap("hard requirement", f"{problem.output}: {problem.kind}: {problem.detail[:300]}",
                       from_code=True))
 

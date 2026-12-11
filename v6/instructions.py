@@ -159,12 +159,14 @@ fact, and apply the markups in the order the estimating basis states. Never type
   rate build-up, where equipment and material rates come from, and for life-cycle cost the study period and discount
   rate; each rate you use as a requirement or a fact with its source.
 - In solve, give every quantity and rate's record id as an input, then: est = blocks.estimate({{"currency": "USD",
-  "alternatives": [{{"name": "A", "work_item": "W01", "lines": [{{"code": "...", "quantity": "calc-3",
-  "labor_hours_per_unit": "fact-4", "labor_rate": "req-7", "equipment_price": ..., "material_price": ...,
-  "subcontract_price": ...}}]}}], "markups": [{{"name": "overhead", "rate": "req-9", "base": "direct"}}, {{"name":
+  "alternatives": [{{"name": "A", "work_item": "W01", "permitted": "dec-2", "lines": [{{"code": "...",
+  "quantity": "calc-3", "labor_hours_per_unit": "fact-4", "labor_rate": "req-7", "equipment_price": ...,
+  "material_price": ..., "subcontract_price": ...}}]}}], "markups": [{{"name": "overhead", "rate": "req-9", "base": "direct"}}, {{"name":
   "profit", "rate": "req-10"}}], "recommend": True}}, INPUTS); RESULT.update(blocks.estimate_records(est)). A markup's
   base is "direct", "running" (the default: the direct cost and every markup before it) or a list of names;
   "life_cycle" adds study_years, discount_rate, escalation and annual costs. A rate naming no record is refused.
+  Only an alternative that names in "permitted" a decision you recorded (naming the requirements it meets) can be
+  recommended; with none permitted, none is.
 - To write it with live formulas, copy the workbook in (files), call blocks.write_estimate(FILES[name], sheet,
   {{header: field}}, est, level="alternative" or "line", key=the key column) and copy it back (outputs: {{name: its
   path}}). Fields: alternative, work_item, labor_hours, labor_cost, equipment, material, subcontract, direct,

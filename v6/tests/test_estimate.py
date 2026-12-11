@@ -72,13 +72,29 @@ class EngineTest(unittest.TestCase):
     hand = 5155.184 + sum(100 * 1.02 ** t / 1.05 ** t for t in (1, 2, 3))
     self.assertAlmostEqual(alt.life_cycle.magnitude, hand, places=6)
 
-  def test_the_cheaper_alternative_is_recommended_per_work_item(self):
+  def test_only_a_permitted_alternative_is_recommended(self):
+    inputs = {**INPUTS, "dec-1": "A meets the cover and clearance rules", "dec-2": "B meets them"}
     two = spec(recommend=True)
-    two["alternatives"].append({"name": "B", "work_item": "W01", "lines": LINES[1:]})
-    result = blocks.estimate(two, INPUTS)
-    self.assertEqual(result.recommended, {"W01": "B"})
-    records = blocks.estimate_records(result)
-    self.assertEqual(records["estimate/W01/recommended"].value, "B")
+    two["alternatives"][0]["permitted"] = "dec-1"
+    two["alternatives"].append({"name": "B", "work_item": "W01", "lines": LINES[1:]})   # cheaper, not permitted
+    result = blocks.estimate(two, inputs)
+    self.assertEqual(result.recommended, {"W01": "A"})
+    two["alternatives"][1]["permitted"] = "dec-2"                                        # now permitted: cheapest wins
+    self.assertEqual(blocks.estimate(two, inputs).recommended, {"W01": "B"})
+    records = blocks.estimate_records(blocks.estimate(two, inputs))
+    self.assertEqual((records["estimate/W01/recommended"].value, records["estimate/W01/recommended"].inputs),
+                     ("B", ["dec-2"]))
+    self.assertEqual((records["estimate/A/permitted"].value, records["estimate/A/permitted"].inputs), ("dec-1", ["dec-1"]))
+
+  def test_with_none_permitted_there_is_no_recommendation(self):
+    result = blocks.estimate(spec(recommend=True), INPUTS)
+    self.assertEqual(result.recommended, {"W01": "none permitted"})
+    self.assertEqual(blocks.estimate_records(result)["estimate/A/permitted"].value, "no")
+    with self.assertRaises(EstimateError):                                # a permitting record not among the inputs
+      blocks.estimate({**spec(), "alternatives": [{"name": "A", "lines": LINES, "permitted": "dec-9"}]}, INPUTS)
+
+  def test_estimate_records_name_what_they_used(self):
+    records = blocks.estimate_records(blocks.estimate(spec(), INPUTS))
     self.assertEqual(records["estimate/A/line/TR-1/labor_cost"].inputs, ["calc-1", "fact-1", "req-1", "fact-2", "fact-3"])
     self.assertEqual(records["estimate/A/markup/profit"].inputs, ["req-3"])
     self.assertEqual({r.tag for r in records.values()}, {"estimate"})

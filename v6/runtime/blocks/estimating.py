@@ -24,12 +24,17 @@ The spec (a mapping; every number is a record id among the solve call's inputs, 
                 markup names
   life_cycle    optional {"study_years", "discount_rate", "escalation", "annual": [{"name", "cost", "from_year",
                 "to_year"}]}: yearly costs escalated, then discounted to present value, added to the total
-  recommend     true to recommend, per work item, the alternative with the least life-cycle cost (or total)
+  recommend     true to recommend, per work item, the permitted alternative with the least life-cycle cost (or
+                total); an alternative is permitted when it names, in "permitted", the decision record that permits it
+                (a decision naming the requirements it rests on, among the inputs)
 
 Decisions:
   - A rate that names no record among the inputs is refused (EstimateError), as is a labor rate missing where hours
     are given; units are checked (quantity times a unit rate must come out in the currency).
   - A markup rate is a fraction after unit conversion: a record of 9.5 with unit % is 0.095.
+  - Only permitted alternatives can be recommended (the cheapest alternative may break a requirement). With a
+    recommendation asked and none permitted for a work item, none is made: its record says "none permitted", and
+    check ranks it as a gap.
 """
 
 from __future__ import annotations
@@ -39,6 +44,7 @@ from typing import Any
 from .entities import AlternativeCost, EstimateResult, LineCost, MarkupCost, Traced
 from .units import Q
 
+NONE_PERMITTED = "none permitted"
 PRICES = (("equipment_price", "equipment"), ("material_price", "material"), ("subcontract_price", "subcontract"))
 
 
@@ -131,16 +137,22 @@ def estimate(spec: dict[str, Any], inputs: dict[str, Any]) -> EstimateResult:
     markups = apply_markups(direct, spec.get("markups", []), inputs, currency, where)
     total = direct + sum((m.amount for m in markups), Q(0, currency))
     life = life_cycle_cost(total, spec["life_cycle"], inputs, currency, where) if spec.get("life_cycle") else None
+    permitted = alternative.get("permitted") or ""
+    if permitted and permitted not in inputs:
+      raise EstimateError(f"{where} is permitted by {permitted!r}, which is not among the solve call's inputs")
     alternatives.append(AlternativeCost(name=str(alternative["name"]), work_item=str(alternative.get("work_item", "")),
-                                        lines=lines, direct=direct, markups=markups, total=total, life_cycle=life))
+                                        lines=lines, direct=direct, markups=markups, total=total, life_cycle=life,
+                                        permitted=str(permitted)))
 
-  # 3. The recommendation: per work item, the least life-cycle cost (else total).
+  # 3. The recommendation: per work item, the permitted alternative with the least life-cycle cost (else total);
+  #    "none permitted" when the work item has none.
   recommended = {}
   if spec.get("recommend"):
     for alternative in alternatives:
-      best = recommended.get(alternative.work_item)
+      recommended.setdefault(alternative.work_item, (NONE_PERMITTED, None))
+      best = recommended[alternative.work_item]
       cost = alternative.life_cycle if alternative.life_cycle is not None else alternative.total
-      if best is None or cost < best[1]:
+      if alternative.permitted and (best[1] is None or cost < best[1]):
         recommended[alternative.work_item] = (alternative.name, cost)
   return EstimateResult(currency=currency, alternatives=alternatives,
                         recommended={k: v[0] for k, v in recommended.items()})
@@ -168,6 +180,10 @@ def estimate_records(result: EstimateResult) -> dict[str, Traced]:
     out[f"estimate/{alt.name}/total"] = Traced(alt.total, used + [m.record for m in alt.markups], "estimate")
     if alt.life_cycle is not None:
       out[f"estimate/{alt.name}/life_cycle"] = Traced(alt.life_cycle, used, "estimate")
+    out[f"estimate/{alt.name}/permitted"] = Traced(alt.permitted or "no", [alt.permitted] if alt.permitted else [],
+                                                   "estimate")
+  permits = {a.name: a.permitted for a in result.alternatives}
   for work_item, name in result.recommended.items():
-    out[f"estimate/{work_item or 'task'}/recommended"] = Traced(name, [], "estimate")
+    out[f"estimate/{work_item or 'task'}/recommended"] = Traced(name, [permits[name]] if permits.get(name) else [],
+                                                                "estimate")
   return out
