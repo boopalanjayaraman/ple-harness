@@ -45,6 +45,7 @@ from .entities import (ActionEntry, AppAction, Calculation, Decision, Deliverabl
 from .requirement_rules import requirement_problems
 from .limits import limits_problems
 from .source_text import NUMBER_DIFFERS, find_source_text
+from .fact_conflicts import fact_conflicts
 from .plan import LIST_FIELDS, as_list, item_from_row, next_plan_item, next_ready, plan_order
 from .source_check import check_quote, find_document
 
@@ -61,7 +62,6 @@ KINDS = {"requirement": (Requirement, "req", ("rule", "value", "unit", "conditio
          "reference": (Reference, "ref", ("name", "document", "status"))}
 REFERENCE_STATUSES = ("provided", "not provided")
 PRECEDENCE_STATUSES = ("governing", "current", "superseded", "unknown")
-CONFLICT_PRIORITY = 90   # a plan item for conflicting values ranks above ordinary plan items
 KIND_OF = {cls: kind for kind, (cls, _, _) in KINDS.items()}
 SNIPPET_CHARS = 160
 
@@ -306,37 +306,14 @@ class Memory:
     return []
 
   def _fact_conflicts(self, record_id: str, fact: Fact) -> list[str]:
-    """Facts with the same name and a different value from another document: a finding and a plan item each,
-    resolved by rank when both documents have one."""
+    """A note for each fact this one disagrees with (memory/fact_conflicts.py). Whether it is a real conflict is the
+    model's call (D-71, D-24): code no longer records a finding itself; the pair is also ranked as a gap."""
     notes = []
-    rows = self.conn.execute(
-        "SELECT id, fields FROM records WHERE kind = 'fact' AND current = 1 AND id != ? AND "
-        "LOWER(json_extract(fields, '$.name')) = LOWER(?)", (record_id, fact.name.strip())).fetchall()
-    for row in rows:
-      other = record_from_fields("fact", json.loads(row["fields"]))
-      if str(other.value).strip() == str(fact.value).strip() or other.source.document == fact.source.document:
-        continue
-      # 1. Resolved by rank, when both documents have one.
-      mine, theirs = self._document_standing(fact.source.document), self._document_standing(other.source.document)
-      if mine and theirs and mine["rank"] and theirs["rank"]:
-        winner, loser = (fact, other) if mine["rank"] < theirs["rank"] else (other, fact)
-        best = min(mine["rank"], theirs["rank"])
-        decision = f"use {winner.value} from {winner.source.document} (rank {best})"
-        reason = f"precedence: {winner.source.document} ranks above {loser.source.document}"
-      else:
-        decision, reason = "", "precedence is not set for both documents"
-
-      # 2. A finding and a plan item.
-      conflict = (f"fact '{fact.name}': {fact.value} ({fact.source.document}) vs {other.value} "
-                  f"({other.source.document})")
-      finding = self.add_record(Finding(conflict=conflict, sources=[fact.source, other.source],
-                                        quotes=[fact.quote, other.quote], decision=decision, reason=reason),
-                                confirmed=True)
-      item = self.plan(PlanChange("add", fields={"priority": CONFLICT_PRIORITY, "text": f"Conflicting values, "
-                                  f"{finding.record_id}: {conflict}. " + (f"By rank: {decision}; apply it." if decision
-                                  else "Set precedence for both documents, then decide.")}))
-      notes.append(f"conflict with {row['id']}: {finding.record_id} and {item.item_id} opened"
-                   + (f" ({decision})" if decision else ""))
+    for c in fact_conflicts(self.conn, only_id=record_id):
+      other = c.second_id if c.first_id == record_id else c.first_id
+      notes.append(f"possible conflict with {other}: '{c.name}' is {c.first_value} ({c.first_document}) and "
+                   f"{c.second_value} ({c.second_document}); record a finding, or a decision saying why they don't "
+                   f"conflict, naming {c.first_id} and {c.second_id}")
     return notes
 
   def precedence_settled(self) -> bool:

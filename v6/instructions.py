@@ -75,6 +75,7 @@ In any item, record a requirement you apply that isn't recorded yet before you a
 documents you find, as a finding.
 A quote is one sentence or one bullet, copied from the page as it reads. A rule spread over several bullets is
 several requirements.
+Record each design input you use as a fact: the quantity, its value and unit, and its source.
 1. Follow the item's steps, and refine them (plan action=update) if what you read changes them; add, split or reorder
    items, with a reason, when you find more work.
 2. Search first; read only the pages the search points to (read with pages); never print whole documents.
@@ -119,7 +120,7 @@ their criteria and the hard requirements.
 2. Open the output files with run (short Python that prints what you check) or read, and the sources with search and
    read. Do not change any output.
 3. For each problem, add a fix item (plan action=add) with its text, what it serves, steps, criteria and gap: the
-   kind of gap (blank part, hard requirement, register, finding, report) and why, e.g. "finding: the two schedules
+   kind of gap (blank part, hard requirement, untraced number, finding, register, report) and why, e.g. "finding: the two schedules
    disagree on one value and no finding records it". Your items are ranked with the gaps code found (listed in the
    brief); the top few are worked in the next round.
 4. Check each register row against its source: where the clause states a governing number, the row must give it

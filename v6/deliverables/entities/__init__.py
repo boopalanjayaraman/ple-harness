@@ -27,8 +27,9 @@ from .register_spec import RegisterSpec
 from .scaffold_result import ScaffoldResult
 from .sheet_spec import SheetSpec
 from .template_file import TemplateFile
+from .untraced_number import UntracedNumber
 from .writer_content import WriterContent
 from .written_file import WrittenFile
 
 __all__ = ["CheckProblem", "CheckReport", "DeliverableSpec", "FallbackResult", "FindingsResult", "FindingsSpec", "OutputSpec", "PackageResult", "RegisterResult", "RegisterSpec", "ScaffoldResult", "SheetSpec",
-           "TemplateFile", "WriterContent", "WrittenFile"]
+           "TemplateFile", "UntracedNumber", "WriterContent", "WrittenFile"]

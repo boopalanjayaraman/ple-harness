@@ -15,10 +15,11 @@
 """The gaps of the deliverable, ranked for each improvement round, and the items made to close the top few (PRD-13
 item 2, D-59).
 
-The order (the PRD's): parts of the deliverable blank or on placeholders; work items failing a hard requirement (a
-failed hard requirement record, or a problem check reports); register gaps (each group of documents no improvement
-item has recorded yet, cited clauses not recorded, governing documents with nothing recorded); findings not recorded;
-report and final message quality. Within a kind, code's gaps
+The order (PRD-13 item 15, D-70): parts of the deliverable blank or on placeholders; unfinished items; work items
+failing a hard requirement (a failed hard requirement record, or a problem check reports); untraced numbers (a
+number in the deliverable no record produced, per work item); findings (findings not recorded, and facts that
+disagree, D-71); register gaps (each group of documents no improvement item has recorded yet, cited clauses not
+recorded, governing documents with nothing recorded); report and final message quality. Within a kind, code's gaps
 come first, then the plan items (a review's or a work item's proposals) in plan order.
 
 Decisions:
@@ -37,13 +38,14 @@ Decisions:
 
 from __future__ import annotations
 
-from ..deliverables.entities import CheckReport, DeliverableSpec
-from ..memory.entities import PlanChange, PlanItem
+from ..deliverables.entities import CheckReport, DeliverableSpec, UntracedNumber
+from ..memory.entities import FactConflict, PlanChange, PlanItem
 from ..memory.memory import Memory
 from .entities import Gap
 from .plan_check import deliverable_parts, norm
 
-KINDS = ("blank part", "unfinished item", "hard requirement", "register", "finding", "report")
+KINDS = ("blank part", "unfinished item", "hard requirement", "untraced number", "finding", "register", "report")
+SHOWN = 6   # untraced numbers named in a gap's words, the rest counted
 GAP_TEXT = "Close this gap: "          # the text every item code makes for a gap starts with
 FIX_PRIORITY = 500                     # as the review's fix items: above the draft's items
 BLANK_PROBLEMS = ("missing file", "missing sheet", "missing section", "missing row", "member missing",
@@ -63,7 +65,8 @@ STEPS = ["find what is missing with check, search, list and query", "record what
          "check"]
 
 
-def code_gaps(memory: Memory, spec: DeliverableSpec, report: CheckReport, blank: list[str]) -> list[Gap]:
+def code_gaps(memory: Memory, spec: DeliverableSpec, report: CheckReport, blank: list[str],
+              untraced: list[UntracedNumber] | None = None, conflicts: list[FactConflict] | None = None) -> list[Gap]:
   """The gaps code finds, in the order of KINDS."""
   gaps = [Gap("blank part", f"{part} is blank or on placeholders", part=part, from_code=True) for part in blank]
 
@@ -82,8 +85,28 @@ def code_gaps(memory: Memory, spec: DeliverableSpec, report: CheckReport, blank:
       gaps.append(Gap("hard requirement", f"{problem.output}: {problem.kind}: {problem.detail[:300]}",
                       from_code=True))
 
-  # 2. The register's gaps (only when the deliverable has a register): the recording groups no round item has
-  #    recorded, then check's notes; then findings not recorded.
+  # 2. Untraced numbers, one gap per work item (D-70).
+  by_item: dict[str, list[UntracedNumber]] = {}
+  for number in untraced or []:
+    by_item.setdefault(number.work_item, []).append(number)
+  for work_item, numbers in by_item.items():
+    shown = ", ".join(f"{n.output} {n.location} = {n.value:g}" for n in numbers[:SHOWN])
+    gaps.append(Gap("untraced number", f"{work_item or 'the task'}: {len(numbers)} numbers in the deliverable that no "
+                    f"calculation or fact produced (calculate each in code and record it, or record the fact it comes "
+                    f"from): {shown}", work_item=work_item, from_code=True))
+
+  # 3. Findings: none recorded, and facts that disagree (D-71; the model decides whether they conflict).
+  for problem in report.problems:
+    if problem.kind in FINDING_PROBLEMS:
+      gaps.append(Gap("finding", f"{problem.kind}: {problem.detail[:300]}", from_code=True))
+  for c in conflicts or []:
+    gaps.append(Gap("finding", f"possible finding: '{c.name}' is {c.first_value} {c.unit} in {c.first_document} "
+                    f"({c.first_id}) and {c.second_value} {c.unit} in {c.second_document} ({c.second_id}); record a "
+                    f"finding, or a decision saying why they don't conflict, naming {c.first_id} and {c.second_id}",
+                    work_item=c.work_item, from_code=True))
+
+  # 4. The register's gaps (only when the deliverable has a register): the recording groups no round item has
+  #    recorded, then check's notes.
   has_register = any(o.register is not None for o in spec.outputs)
   if has_register:
     gaps += [Gap("register", f"requirements: {group} not recorded yet", from_code=True)
@@ -91,8 +114,6 @@ def code_gaps(memory: Memory, spec: DeliverableSpec, report: CheckReport, blank:
   for problem in report.problems:
     if problem.kind in REGISTER_NOTES and has_register:
       gaps.append(Gap("register", f"{problem.kind}: {problem.detail[:300]}", from_code=True))
-    if problem.kind in FINDING_PROBLEMS:
-      gaps.append(Gap("finding", f"{problem.kind}: {problem.detail[:300]}", from_code=True))
   return gaps
 
 

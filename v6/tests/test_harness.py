@@ -116,8 +116,11 @@ class LoopTest(unittest.TestCase):
                                  + task.final())
     self.assertEqual(message, "Report written.")
     self.assertEqual(contents.end.outcome, "no gaps left")
+    # Pass 1's review, then the closing review (no gaps while money and time are left, D-72), then final assembly.
     self.assertEqual([c.role for c in contents.calls],
-                     ["plan", "plan", "work", "work", "work", "work", "review", "final assembly"])
+                     ["plan", "plan", "work", "work", "work", "work", "review", "review", "final assembly"])
+    closing = str(reader.rebuild_request(contents, contents.calls[-2].call_id)[2]["content"])
+    self.assertIn("Code finds no gaps it can measure, but money and time are left", closing)
     statuses = {i.item_id: i.status for i in task.memory().plan_items()}
     self.assertEqual((statuses["plan-1"], statuses["plan-2"], statuses["plan-3"], statuses["plan-4"]),
                      ("done", "done", "done", "done"))
@@ -170,7 +173,7 @@ class LoopTest(unittest.TestCase):
     self.assertIn("Pass: draft; cap 3 calls, 3 left", conversation)
     self.assertNotIn("# Work: plan-1", conversation)
     self.assertNotIn("one brief only", conversation)    # the first item's tool call is not carried over
-    review = json.dumps(reader.rebuild_request(contents, contents.calls[-2].call_id))
+    review = json.dumps(reader.rebuild_request(contents, contents.calls[-3].call_id))
     self.assertIn("# Review, round 0", review)
     self.assertNotIn("# Work: plan-4", review)          # the review gets no working conversation
 
@@ -187,7 +190,7 @@ class LoopTest(unittest.TestCase):
     self.assertEqual(contents.end.outcome, "no gaps left")
     item5 = task.memory().plan_item("plan-5")
     self.assertEqual((item5.kind, item5.pass_name, item5.cap, item5.status), ("fix", "round 1", 15, "done"))
-    self.assertEqual([c.role for c in contents.calls][-4:], ["review", "fix", "review", "final assembly"])
+    self.assertEqual([c.role for c in contents.calls][-5:], ["review", "fix", "review", "review", "final assembly"])
     rounds = [b for b in contents.budgets if b.event == "round start"]
     self.assertEqual(len(rounds), 1)
     self.assertEqual([(g["kind"], g["item_id"]) for g in rounds[0].gaps], [("report", "plan-5")])
@@ -233,8 +236,10 @@ class LoopTest(unittest.TestCase):
     task.env["V6_WORK_STOP_SEC"] = "0"
     message, contents = task.run([])
     self.assertEqual([c.role for c in contents.calls], ["final assembly"] * 3)   # three answers without a tool
-    self.assertIn("The run ended (time limit)", message)
-    self.assertIn("## Run notes (written by code at hand-in)", message)
+    # Code called finish (D-73) with the stretch's last words and the fallback's section.
+    self.assertTrue(message.startswith("(test model: nothing scripted)\n\n## Run notes (written by code at hand-in)"))
+    self.assertEqual(contents.budgets[-1].note, "section written to the final message; finish called by code; no "
+                     "Markdown or text report: the section goes in the final message")
 
   def test_pass_1_stops_at_its_ceiling_and_the_overrun_drafts_only_undrafted_work_items(self):
     task = Task()

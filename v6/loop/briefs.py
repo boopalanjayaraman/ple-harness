@@ -106,7 +106,7 @@ read. Do not change any output. For each problem code's list doesn't already nam
 action=add, kind=fix, the text, serves, steps, criteria and gap ("kind: why"). Your items are ranked with code's
 gaps, and the top few are worked in the next round. When you have checked everything, answer with one short line and
 no tool call (or call finish).
-{rounds_left}
+{rounds_left}{closing}
 
 # Gaps code ranked for the next round
 {gaps}
@@ -140,8 +140,8 @@ with one short line and no tool call. If nothing can start after this, the run g
 FINAL = """# Final assembly: {calls} calls
 All other work has stopped. Only assemble now: write recorded results into the deliverable, finish the report
 (include the assumptions made and what wasn't done), write the final message, run check, then call finish with the
-final message. Don't start new work or change the plan. If this doesn't finish, code writes the register, the
-findings and a report section from the records.
+final message. Your last call must be finish: leave calls for it. Don't start new work or change the plan. If you
+don't call finish, code does, and writes the register, the findings and a report section from the records.
 
 # The deliverable now
 {listing}
@@ -157,6 +157,13 @@ findings and a report section from the records.
 
 # Never done
 {not_done}"""
+
+
+CLOSING = """
+
+Code finds no gaps it can measure, but money and time are left. Check each work item's design against its recorded
+requirements (every hard rule it must meet), and the deliverable against every ask in the task's instruction, and
+add a fix item for each problem you find. If you add none, the run goes to final assembly."""
 
 
 def capped(lines: list[str], tokens: int, more: str) -> str:
@@ -233,7 +240,7 @@ def work_brief(memory: Memory, item: PlanItem, phase: str, cap: int, notice: str
 
 
 def review_brief(memory: Memory, parts: list[str], spec_text: str, report: CheckReport, listing: str,
-                 round_number: int, gaps: list[Gap] | None = None) -> str:
+                 round_number: int, gaps: list[Gap] | None = None, closing: bool = False) -> str:
   """What the review checks against: the spec, the check report, the plan, the hard requirements, the outputs."""
   # 1. The check report and the plan items with their criteria.
   # Decision (D-36): records flagged "number differs from page" reach the review even when the check passes, so it
@@ -251,7 +258,7 @@ def review_brief(memory: Memory, parts: list[str], spec_text: str, report: Check
                                        "'requirement' AND current = 1 AND json_extract(fields, '$.hard') = 1 ORDER BY row")]
   left = "Rounds go on while money and time last, and end when no gaps remain or two rounds close none."
   ranked = [f"{n}. {g.label}" for n, g in enumerate(gaps or [], 1)]
-  return REVIEW.format(round=round_number, rounds_left=left, spec=f"{spec_text}\nParts: {', '.join(parts) or '-'}",
+  return REVIEW.format(round=round_number, rounds_left=left, closing=CLOSING if closing else "", spec=f"{spec_text}\nParts: {', '.join(parts) or '-'}",
                        gaps=capped(ranked, LIST_TOKENS, "the rest come after these"),
                        check=check, plan=capped(plan, LIST_TOKENS, "use list or query for more"),
                        requirements=capped(hard, LIST_TOKENS, "use list or query for more"), listing=listing)

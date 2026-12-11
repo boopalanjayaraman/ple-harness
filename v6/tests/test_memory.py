@@ -30,6 +30,7 @@ from v6.memory.entities import (ActionEntry, AppAction, Decision, DeliverableEnt
                                 Finding, Page, PlanChange, Precedence, PrecedenceNone, Requirement, SearchQuery, Source,
                                 WorkItem)
 from v6.memory.precedence_plan import FIRST_PRIORITY, seed_precedence_item
+from v6.memory.fact_conflicts import fact_conflicts
 from v6.memory.memory import Memory
 from v6.tests.local_session import LocalSession
 
@@ -267,16 +268,26 @@ class PrecedenceTest(unittest.TestCase):
     warned = m.add_record(cover_fact("criteria/archive/UFC_3-550-01_2012.pdf", "24"))
     self.assertIn("ranks above", warned.warning)
 
-  def test_two_values_for_one_fact_open_a_finding_and_a_plan_item_resolved_by_rank(self):
+  def test_two_values_for_one_fact_get_a_note_and_the_model_decides(self):
+    # D-71: code compares and says so; it records no finding itself.
     m = self.memory
     m.conn.execute("UPDATE documents SET rank = 3, status = 'current' WHERE path LIKE '%2012.pdf'")
     m.add_record(cover_fact("criteria/archive/UFC_3-550-01_2012.pdf", "24"))
     result = m.add_record(cover_fact("criteria/UFC_3-550-01.pdf", "30"))
     self.assertTrue(result.accepted)
-    self.assertIn("find-1", result.notes[0])
-    finding = m.get("find-1").fields
-    self.assertEqual(finding["decision"], "use 30 from criteria/UFC_3-550-01.pdf (rank 2)")
-    self.assertTrue(m.next_ready().text.startswith("Conflicting values, find-1"))
+    self.assertEqual(result.notes, ["possible conflict with fact-1: 'minimum cover' is 24 (criteria/archive/"
+                                    "UFC_3-550-01_2012.pdf) and 30 (criteria/UFC_3-550-01.pdf); record a finding, "
+                                    "or a decision saying why they don't conflict, naming fact-1 and fact-2"])
+    self.assertEqual(m.query("SELECT COUNT(*) FROM records WHERE kind = 'finding'", 1).rows, [[0]])
+    # The same value written differently is no conflict (a third document gives "30.0 in").
+    third = Fact(name="Minimum cover", value="30.0 in", unit="in ", source=Source("standards/IEDS_Rev3.pdf", "1"),
+                 quote="This standard governs")
+    self.assertEqual([n.split(":")[0] for n in m.add_record(third).notes], ["possible conflict with fact-1"])
+    self.assertEqual(len(fact_conflicts(m.conn)), 2)
+    # A decision naming both facts settles their pair.
+    m.add_record(Decision(question="minimum cover", choice="30 in", reason="fact-1 is from the 2012 edition, which "
+                          "fact-2's current edition replaces"))
+    self.assertEqual([(c.first_id, c.second_id) for c in fact_conflicts(m.conn)], [("fact-1", "fact-3")])
 
   def test_check_needs_a_governing_document_or_a_precedence_none_decision(self):
     empty = memory_with_three_documents()

@@ -20,6 +20,7 @@ from .calculation import Calculation
 from .decision import Decision
 from .deliverable_entry import DeliverableEntry
 from .doc_table import DocTable
+from .fact_conflict import FactConflict
 from .document import Document
 from .error_entry import ErrorEntry
 from .fact import Fact
@@ -43,7 +44,7 @@ from .source_match import SourceMatch
 from .view_files import ViewFiles
 from .work_item import WorkItem
 
-__all__ = ["ActionEntry", "AppAction", "Calculation", "Decision", "DeliverableEntry", "DocTable", "Document",
+__all__ = ["ActionEntry", "AppAction", "Calculation", "Decision", "DeliverableEntry", "DocTable", "Document", "FactConflict",
            "ErrorEntry", "Fact", "Finding", "GeometryItem", "ImageEntry", "Page", "PlanChange", "PlanItem", "Precedence", "PrecedenceNone",
            "QueryResult", "RecordResult", "RecordView", "Reference", "Requirement", "SearchHit", "SearchQuery", "Source",
            "SourceMatch",

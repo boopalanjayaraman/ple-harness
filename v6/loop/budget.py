@@ -98,6 +98,13 @@ class Budget:
     """Pass 1's ceiling in calls, as the plan is told it (0 without a money limit)."""
     return int(self.pass1_ceiling_usd() / self.settings.call_usd) if self.usd_limit() else 0
 
+  def share_left(self, calls: int) -> float:
+    """The smaller of the shares of money and time left for new work (money counts as all left without a limit)."""
+    limit = self.usd_limit()
+    money = self.state(calls).usd_left / limit if limit else 1.0
+    time_share = max(0.0, self.settings.work_stop_sec - self.elapsed_sec()) / self.settings.work_stop_sec
+    return min(money, time_share)
+
   # ------------------------------------------------------------------------------------------ where it stands
   def state(self, calls: int) -> BudgetState:
     limit, spent = self.usd_limit(), self.usd_spent()

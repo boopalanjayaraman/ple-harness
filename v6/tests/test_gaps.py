@@ -29,10 +29,12 @@ from v6.deliverables.entities import (CheckProblem, CheckReport, DeliverableSpec
                                       RegisterSpec, SheetSpec)
 from v6.deliverables.fallback_report import write_fallback_section
 from v6.deliverables.findings import write_findings
+from v6.deliverables.untraced import untraced_numbers
 from v6.entities import LoopSettings
 from v6.loop.budget import Budget
 from v6.loop.gaps import GAP_TEXT, close_gone, closed_gaps, code_gaps, gap_items, rank_gaps
-from v6.memory.entities import Document, Finding, Page, PlanChange, Requirement, Source
+from v6.memory.entities import Calculation, Document, Fact, Finding, Page, PlanChange, Requirement, Source, WorkItem
+from v6.memory.fact_conflicts import fact_conflicts
 from v6.memory.memory import Memory
 from v6.tests.local_session import LocalSession
 
@@ -215,6 +217,70 @@ class GapsTest(unittest.TestCase):
     self.assertEqual(close_gone(self.memory, after), 1)                  # the blank part's item, closed by code
     made = next(i for i in self.memory.plan_items() if i.text.startswith(GAP_TEXT))
     self.assertEqual((made.status, made.note), ("done", "the gap is closed"))
+
+
+class UntracedNumbersTest(unittest.TestCase):
+
+  def setUp(self):
+    self.files = Files()
+    self.memory = self.files.memory
+    doc = self.memory.add_document(Document(path="spec.pdf", kind="pdf", size=1, title="Spec"))
+    self.memory.add_page(Page(document_id=doc, location="p1", heading="", text="Cover at least 36 in. Rate 52.10 USD."))
+    self.memory.add_record(WorkItem(item_id="W01"))
+    self.memory.add_record(Requirement(rule="cover", quote="Cover at least 36 in", work_item="W01", value="36",
+                                       source=Source(document="spec.pdf", page="p1", clause="1")))
+    self.memory.add_record(Calculation(name="W01 cost", result="1203.46", unit="USD", script="cost.py",
+                                       work_item="W01"))
+
+  def untraced(self, spec=None):
+    return asyncio.run(untraced_numbers(spec or self.files.spec, self.memory, self.files.session,
+                                        os.path.join(self.files.root, "mem")))
+
+  def test_numbers_no_record_holds_are_untraced_by_work_item(self):
+    # 1203.5 is the calculation rounded; 36 is the requirement's value; 250 and 65000 came from nowhere (52.10 is
+    # in a page and a quote, which don't count); the formula cell and the zero are left out.
+    self.files.workbook([["item_id", "cover_in", "cost", "hours", "total", "spares"],
+                         ["W01", 36, 1203.5, 250, "=C2+D2", 0], ["note", 65000, 52.1]], [["note"], ["checked"]])
+    self.memory.add_record(Requirement(rule="rate", quote="Rate 52.10 USD", source=Source(document="spec.pdf",
+                                                                                         page="p1", clause="2")))
+    self.assertIn(("Items!C3", 52.1), [(n.location, n.value) for n in self.untraced()])   # a quote alone: untraced
+    self.memory.add_record(Fact(name="rate", value="52.10", unit="USD", quote="Rate 52.10 USD",
+                                source=Source(document="spec.pdf", page="p1")))
+    found = self.untraced()
+    self.assertEqual([(n.location, n.value, n.work_item) for n in found],
+                     [("Items!D2", 250.0, "W01"), ("Items!B3", 65000.0, "")])   # 52.1 is the fact's value
+
+  def test_the_templates_own_numbers_and_codes_sheets_are_left_out(self):
+    template = os.path.join(self.files.root, "template.xlsx")
+    book = openpyxl.Workbook()
+    book.active.title = "Items"
+    book.active.append(["item_id", "hours"])
+    book.active.append(["W01", 250])
+    book.save(template)
+    spec = DeliverableSpec(outputs=[OutputSpec(name=self.files.book, format="xlsx", template=template,
+                                               sheets=[SheetSpec("Items"), SheetSpec("Notes")],
+                                               register=RegisterSpec(file=self.files.book, sheet="Notes"))])
+    self.files.workbook([["item_id", "hours"], ["W01", 250]], [["value"], [999]])
+    self.assertEqual(self.untraced(spec), [])
+
+  def test_gaps_rank_untraced_numbers_then_findings_then_the_register(self):
+    spec = self.files.spec
+    spec.outputs[1].register = RegisterSpec(file=self.files.book, sheet="Register", columns=["req_id"])
+    self.memory.add_record(Fact(name="pickup", value="560", unit="A", work_item="W01", quote="Rate 52.10 USD",
+                                source=Source(document="spec.pdf", page="p1")))
+    other = self.memory.add_document(Document(path="schedule.pdf", kind="pdf", size=1, title="Schedule"))
+    self.memory.add_page(Page(document_id=other, location="p1", heading="", text="Pickup 640 A."))
+    self.memory.add_record(Fact(name="Pickup", value="640", unit="A", work_item="W01", quote="Pickup 640 A",
+                                source=Source(document="schedule.pdf", page="p1")))
+    self.files.workbook([["item_id", "hours"], ["W01", 250]], [["note"], ["x"]])
+    code = code_gaps(self.memory, spec, CheckReport(), [], self.untraced(), fact_conflicts(self.memory.conn))
+    ranked = rank_gaps(self.memory, code)
+    self.assertEqual([g.kind for g in ranked][:3], ["untraced number", "finding", "register"])
+    self.assertIn("W01: 1 numbers in the deliverable that no calculation or fact produced", ranked[0].why)
+    self.assertIn("study.xlsx Items!B2 = 250", ranked[0].why)
+    self.assertEqual(ranked[0].work_item, "W01")
+    self.assertIn("possible finding: 'pickup' is 560 A in spec.pdf (fact-1) and 640 A in schedule.pdf (fact-2)",
+                  ranked[1].why)
 
 
 class FindingsAndFallbackTest(unittest.TestCase):

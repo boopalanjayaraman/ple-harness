@@ -38,7 +38,11 @@ Decisions:
   - An item stops at its cap without holding up the items that wait for it (D-47): it is blocked with the reason,
     and becomes a gap for the next ranking; an item the budget stopped goes back to pending. D-41's limit stays: an
     item carried into a round once and stopped again isn't ranked again.
-  - A review runs only after a pass or round that did work (D-49), and gets code's ranked gaps.
+  - A review runs only after a pass or round that did work (D-49), and gets code's ranked gaps. The one exception
+    (D-72): when code finds no gaps while more than 20 % of the money and the time are left, one closing review
+    checks each work item's design and every ask of the instruction; only if it adds nothing do the rounds end.
+  - Final assembly ends with finish (D-73): if its stretch doesn't call it, code does, with the stretch's last words
+    and the fallback's section as the final message (last words alone may be a working remark, not a summary).
   - A stretch ends: the plan step and the review when the model answers without a tool call (or the review calls
     finish); a work item when it is marked done or blocked, when finish is accepted, at its cap, when the budget
     stops new work, or after three answers without a tool call; final assembly at finish or after its F calls.
@@ -79,6 +83,7 @@ from .deliverables.package import package
 from .deliverables.register import write_register
 from .deliverables.scaffold import scaffold
 from .deliverables.spec import load_spec
+from .deliverables.untraced import untraced_numbers
 from .entities import LoopSettings, ModelRequest, NoAnswer
 from .instructions import instructions
 from .intake.entities import IntakeSettings
@@ -95,6 +100,7 @@ from .loop import resolve
 from .loop.versions import best_version, restore_version, save_version
 from .memory.bridges import install_helper
 from .memory.entities import PlanChange, PlanItem
+from .memory.fact_conflicts import fact_conflicts
 from .memory.memory import Memory
 from .memory.precedence_plan import seed_precedence_item
 from .memory.record_fields import RECORD_FIELDS
@@ -123,6 +129,7 @@ REQUIREMENTS_ITEM = {"text": "Record the requirements", "kind": "work", "serves"
                                "read the pages found", "record kind=requirement for each rule, with its source and "
                                "an exact quote"],
                      "criteria": ["every hard rule that applies to a work item or a deliverable is recorded"]}
+CLOSING_SHARE = 0.20           # a closing review runs when code finds no gaps with more than this share left (D-72)
 OUTCOMES = {NoAnswer.BUDGET: "cost limit", NoAnswer.TIME_UP: "time limit", NoAnswer.REJECTED: "error: call rejected",
             NoAnswer.TOO_LONG: "error: request too long"}
 
@@ -147,7 +154,8 @@ class Run:
     self.ending = ""             # why new work ended: a limit, no progress, no gaps left, nothing can start
     self.outcome = "error: did not start"
     self.final_message = ""
-    self.fallback_section = ""   # the fallback's report section, when there was no report to add it to
+    self.closing_review_done = False   # the one review allowed when code finds no gaps early (D-72)
+    self.last_text = ""          # the model's last words in the current stretch (final assembly's final message)
     self.versions: list[Version] = []
     self.now: dict[str, Any] = {}   # the current stretch, shown in state.json
     self.pass_name = ""          # draft, round N, final assembly
@@ -370,6 +378,10 @@ class Run:
     while not self.stopped and not self.ending:
       # 1. The ranked gaps; none left ends the rounds.
       gaps = await self._gaps()
+      if not gaps and not self.closing_review_done and self.budget.share_left(self.calls) > CLOSING_SHARE:
+        self.closing_review_done = True
+        await self._review(self.round_number, closing=True)
+        gaps = await self._gaps()
       if not gaps:
         self.ending = "no gaps left"
         break
@@ -395,9 +407,12 @@ class Run:
         await self._review(self.round_number)
 
   async def _code_gaps(self) -> list[Gap]:
+    """What code finds: blank parts, check's problems, untraced numbers (D-70), facts that disagree (D-71)."""
     spec = await self._spec()
     report = await check(spec, self.session, self.memory)
-    return code_gaps(self.memory, spec, report, await blank_parts(spec, self.session))
+    untraced = await untraced_numbers(spec, self.memory, self.session, self.settings.memory_dir)
+    return code_gaps(self.memory, spec, report, await blank_parts(spec, self.session), untraced,
+                     fact_conflicts(self.memory.conn))
 
   async def _gaps(self) -> list[Gap]:
     """The ranked gaps: code's, with the plan's unfinished and proposed items; items made for gaps now gone closed."""
@@ -405,8 +420,9 @@ class Run:
     close_gone(self.memory, code)
     return rank_gaps(self.memory, code)
 
-  async def _review(self, round_number: int) -> None:
-    """A fresh-context review of the output; its fix items are proposals ranked with code's gaps next round."""
+  async def _review(self, round_number: int, closing: bool = False) -> None:
+    """A fresh-context review of the output; its fix items are proposals ranked with code's gaps next round. closing:
+    the review code runs when it finds no gaps early (D-72)."""
     # 1. What the review checks against, with code's ranked gaps.
     spec = await self._spec()
     report = await check(spec, self.session, self.memory)
@@ -414,7 +430,7 @@ class Run:
     spec_text = "\n".join(f"- {o.name} ({o.format})" for o in spec.outputs) + (
         "\n- final message" if spec.final_message_required else "")
     brief = review_brief(self.memory, deliverable_parts(spec), spec_text, report, listing, round_number,
-                         await self._gaps())
+                         await self._gaps(), closing)
 
     # 2. Its stretch.
     stretch = Stretch(mode="review", phase="review", label=f"review round {round_number}", brief=brief,
@@ -457,13 +473,18 @@ class Run:
                                    lambda: not self.budget.final_stop(), self.round_number)
       finished = reason == "finished"
 
-    # 3. The code fallback.
+    # 3. The code fallback: the report section, then finish called by code, with the stretch's last words and the
+    #    section as the final message (D-73).
     if not finished:
       result = await write_fallback_section(await self._spec(), self.memory, self.session)
-      self.fallback_section = "" if result.file else result.section
-      await self._log_budget("fallback", note=f"section written to {result.file or 'the final message'}"
-                             + (f"; {result.note}" if result.note else ""))
-      await self._note(f"final assembly did not finish: code wrote a report section ({result.file or 'final message'})")
+      message = "\n\n".join(t for t in (self.last_text.strip(), result.section) if t)
+      self.layer.set_stretch("final", self.round_number, self.pass_name)
+      done = await self.layer.call("finish", {"final_message": message}, self.calls, "code")
+      self.final_message = done.final_message or message
+      await self._log_budget("fallback", note=f"section written to {result.file or 'the final message'}; finish "
+                             f"called by code" + (f"; {result.note}" if result.note else ""))
+      await self._note(f"final assembly did not finish: code wrote a report section ({result.file or 'final message'}) "
+                       "and called finish")
 
   # ------------------------------------------------------------------------------------------ one stretch
   async def _stretch(self, stretch: Stretch, conversation: list[dict[str, Any]], builder: ContextBuilder,
@@ -471,6 +492,7 @@ class Run:
     """Calls until the stretch ends; gives back why it ended."""
     self.layer.set_stretch(stretch.mode, round_number, self.pass_name)
     self.now = {"stretch": stretch.label, "round": round_number, "pass": self.pass_name}
+    self.last_text = ""
     calls, nudges = 0, 0
     while True:
       # 1. A call that got no answer, the stretch's cap, and its budget.
@@ -491,6 +513,7 @@ class Run:
         return "run limit"
       self._remember(conversation, reply.message)
       builder.observe(reply.input_tokens)
+      self.last_text = reply.text or self.last_text
       if stretch.mode == "work":
         self.work_calls += 1
 
@@ -756,8 +779,6 @@ class Run:
     if not self.final_message:
       statuses = ", ".join(f"{d.name} ({d.status})" for d in self.memory.deliverables()) or "none recorded"
       self.final_message = f"The run ended ({self.outcome}). Deliverables: {statuses}."
-    if self.fallback_section:
-      self.final_message = f"{self.final_message}\n\n{self.fallback_section}"
     self.session.final_message = self.final_message
 
   async def _end(self) -> None:
