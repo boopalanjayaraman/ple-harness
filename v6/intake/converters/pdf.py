@@ -18,7 +18,7 @@ Decisions:
   - pymupdf (shipped in the entry) reads text and finds tables.
   - A page with no text layer is kept with empty text and marked scanned; reading it from its picture (OCR) comes
     later, once OCR is verified to work with the network off.
-  - Title: the document's metadata title, else the first line of page 1.
+  - Title: the document's metadata title only; intake falls back to the file name (Dec 13).
 """
 
 from __future__ import annotations
@@ -52,7 +52,7 @@ def convert(path: str, document: Document) -> ExtractedFile:
                                        title=" | ".join(str(c) for c in rows[0])[:120]))
 
     # 3. The title.
-    document.title = (pdf.metadata or {}).get("title", "") or (out.pages[0].heading if out.pages else "")
+    document.title = (pdf.metadata or {}).get("title", "") or ""
   if any(p.scanned for p in out.pages):
     document.details["pages_without_text"] = sum(p.scanned for p in out.pages)
   return out

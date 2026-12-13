@@ -337,7 +337,7 @@ class LoopTest(unittest.TestCase):
     self.assertIn("You are in the plan step", system)
     self.assertIn("Record fields", system)
     self.assertTrue(task_message.startswith("# The task's instruction, word for word\nWrite output/report.md"))
-    self.assertIn("headings: Cover · Depth", task_message)
+    self.assertIn("headings: Spec · Cover · Depth", task_message)
     self.assertIn("item_id, cost", brief)
     self.assertIn("is the task's instruction", brief)
 
@@ -562,6 +562,12 @@ class LoopTest(unittest.TestCase):
       system = str(reader.rebuild_request(contents, work.call_id)[0]["content"])
       self.assertEqual("Price with the estimate engine" in system, expected)
       self.assertEqual(contents.start.settings["estimate"], expected)
+
+  def test_a_files_title_is_its_metadata_title_else_its_file_name(self):
+    task = Task()
+    task.run([answer("plan")])
+    titles = {r[0]: r[1] for r in task.memory().conn.execute("SELECT path, title FROM documents")}
+    self.assertEqual(titles["brief.md"], "brief.md")   # its first line is "# Brief": never the title (Dec 13)
 
   def test_the_first_plan_item_is_settling_precedence(self):
     task = Task()

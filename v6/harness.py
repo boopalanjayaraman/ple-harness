@@ -414,7 +414,8 @@ class Run:
     while not self.stopped:
       if self._new_work_stop():
         return
-      item = self.memory.next_plan_item(lowest_first=True)
+      # A blocked dependency holds its item (Dec 14), so items waiting on it go to the one re-plan.
+      item = self.memory.next_plan_item(lowest_first=True, blocked_holds=True)
       if item is None:
         waiting = [i for i in self.memory.plan_items() if i.kind in ("work", "fix")
                    and i.status in ("pending", "in progress")]

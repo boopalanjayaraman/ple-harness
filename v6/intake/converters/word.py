@@ -29,7 +29,7 @@ EXTENSIONS = {".docx"}
 
 
 def convert(path: str, document: Document) -> ExtractedFile:
-  """One page per section, tables as tables; the title from the core properties or the first heading."""
+  """One page per section, tables as tables; the title from the core properties (else intake uses the file name)."""
   book = docx.Document(path)
   out = ExtractedFile(document=document)
 
@@ -51,5 +51,5 @@ def convert(path: str, document: Document) -> ExtractedFile:
                                title=" | ".join(rows[0])[:120] if rows else ""))
 
   # 3. The title.
-  document.title = book.core_properties.title or next((h for h, _ in sections if h), "")
+  document.title = book.core_properties.title or ""
   return out

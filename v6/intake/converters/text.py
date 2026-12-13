@@ -60,5 +60,5 @@ def convert(path: str, document: Document) -> ExtractedFile:
   for number, chunk in enumerate(chunks, 1):
     heading = next((l.strip("# ").strip() for l in chunk if l.strip()), "")
     out.pages.append(Page(document_id=0, location=f"p{number}", text="\n".join(chunk), heading=heading[:120]))
-  document.title = out.pages[0].heading if out.pages else ""
+  document.title = ""   # no metadata title: intake uses the file name (Dec 13; a first line is often noise)
   return out

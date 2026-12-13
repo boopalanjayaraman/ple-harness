@@ -60,12 +60,15 @@ def plan_order(conn: sqlite3.Connection, lowest_first: bool = False) -> list[Pla
 
 
 def next_plan_item(conn: sqlite3.Connection, pass_name: str | None = None,
-                   only: set[str] | None = None, lowest_first: bool = False) -> PlanItem | None:
+                   only: set[str] | None = None, lowest_first: bool = False,
+                   blocked_holds: bool = False) -> PlanItem | None:
   """The next ready item of the plan itself (work and fix items; errors and failed requirements left out): the
   highest-priority pending or in-progress item whose dependencies are done or blocked; of one pass, and among some
-  ids, when given; lowest_first for the plan of V6_PLAN2."""
+  ids, when given; lowest_first for the plan of V6_PLAN2. blocked_holds (V6_PLAN2, Dec 14): a blocked dependency
+  holds the item, which goes to the re-plan, as its prompt says ("each waits for an item that is blocked or not
+  done"); in today's loop D-47 lets it start."""
   items = plan_order(conn, lowest_first)
-  settled = {i.item_id for i in items if i.status in ("done", "blocked")}
+  settled = {i.item_id for i in items if i.status == "done" or (i.status == "blocked" and not blocked_holds)}
   for item in items:
     if pass_name is not None and item.pass_name != pass_name:
       continue

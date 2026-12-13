@@ -50,7 +50,7 @@ def convert(path: str, document: Document) -> ExtractedFile:
   for start in range(0, max(len(lines), 1), PAGE_LINES):
     out.pages.append(Page(document_id=0, location=f"p{len(out.pages) + 1}", heading=os.path.basename(path),
                           text="\n".join(lines[start:start + PAGE_LINES])))
-  document.title = os.path.splitext(os.path.basename(path))[0]
+  # No metadata title: intake uses the task file's name (the copy here is named "file.<ext>").
   return out
 
 

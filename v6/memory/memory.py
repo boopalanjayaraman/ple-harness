@@ -554,10 +554,10 @@ class Memory:
     return plan_order(self.conn)
 
   def next_plan_item(self, pass_name: str | None = None, only: set[str] | None = None,
-                     lowest_first: bool = False) -> PlanItem | None:
+                     lowest_first: bool = False, blocked_holds: bool = False) -> PlanItem | None:
     """The next work or fix item to run (the loop's choice of what to work on): of one pass, and among some ids,
-    when given; lowest_first: priority 1 first (the plan of V6_PLAN2)."""
-    return next_plan_item(self.conn, pass_name, only, lowest_first)
+    when given; lowest_first: priority 1 first, and blocked_holds: a blocked dependency holds (the plan of V6_PLAN2)."""
+    return next_plan_item(self.conn, pass_name, only, lowest_first, blocked_holds)
 
   def plan_item(self, item_id: str) -> PlanItem | None:
     row = self.conn.execute("SELECT * FROM plan_items WHERE id = ?", (item_id,)).fetchone()

@@ -71,8 +71,7 @@ def convert(path: str, document: Document) -> ExtractedFile:
     chunk = lines[start:start + PAGE_LINES]
     out.pages.append(Page(document_id=0, location=f"p{len(out.pages) + 1}", heading="text with positions",
                           text="\n".join(chunk)))
-  document.title = os.path.splitext(os.path.basename(path))[0]
-  return out
+  return out   # no metadata title: intake uses the task file's name (the copy here is named "file.dxf")
 
 
 def group_pairs(text: str) -> list[tuple[int, str]]:

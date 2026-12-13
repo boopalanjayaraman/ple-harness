@@ -117,6 +117,9 @@ async def run_intake(session: Any, memory: Memory, task_root: str, settings: Int
         with open(local, "wb") as f:
           f.write(await copy_out(session, f"{task_root.rstrip('/')}/{rel}", size, settings.parts_dir))
         extracted = converter.convert(local, document)
+        # The title: the document's metadata title, else its file name; never a first line (Dec 13). The converter
+        # sees a copy named "file.<ext>", so the name comes from the task's path.
+        document.title = " ".join(str(document.title or "").split()) or os.path.basename(rel)
         store(memory, extracted)
         report.files_extracted += 1
         report.pages += len(extracted.pages)
