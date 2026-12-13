@@ -20,7 +20,9 @@ member in a subfolder or missing.
 
 Decisions:
   - Column names are compared ignoring case, spaces, "_" and "-", as graders commonly do.
-  - A zip's member is checked against the output spec of the same name, when the model recorded one.
+  - A zip's member is checked against the output spec of the same name, when the model recorded one; otherwise
+    against the zip's own sheets, sections or columns, read as it will be handed in (output_files.py: beside the zip,
+    or inside it). On Dec 11 the deliverable was recorded as one zip and its workbook was never checked (run18 fix 3).
   - App outputs and the final message are not checked in this build (app tools are not built yet).
   - Document precedence must be settled: check fails while no document is marked governing and no precedence_none
     decision is recorded.
@@ -44,6 +46,9 @@ Decisions:
     the section's name) with content under it before the next heading of the same or a higher level; a mention of
     the word elsewhere does not count. Heading wording varies, so the heading need only contain the name.
   - The estimate (PRD-15, with V6_ESTIMATE on): its roll-ups, rate sources and recommendations (estimate_check.py).
+  - Formula cells the engine can't evaluate are listed as notes (formula_values.py, run18 fix 2).
+  - The findings list (run18 fix 1): a row with an empty cell is a problem when its column is one the findings writer
+    fills from the finding record (the record lacks it); a column the writer can't fill is a note.
   - Each output's status in memory is set from the result: "checked" when right, "built" with the problems when not,
     "missing" when absent.
 """
@@ -63,7 +68,9 @@ from .estimate_check import estimate_problems
 from ..memory.memory import Memory
 from ..memory.requirement_rules import LIST, RANGE
 from ..memory.source_text import NUMBER_DIFFERS
-from .entities import CheckProblem, CheckReport, DeliverableSpec, OutputSpec, RegisterSpec, SheetSpec
+from .entities import CheckProblem, CheckReport, DeliverableSpec, OutputFile, OutputSpec, RegisterSpec, SheetSpec
+from .formula_values import formula_problems
+from .output_files import output_files
 
 
 def same_name(name: str) -> str:
@@ -83,12 +90,17 @@ async def check(spec: DeliverableSpec, session: Any, memory: Memory) -> CheckRep
   if register is not None:
     report.problems += await register_problems(register, session)
     report.problems += coverage_notes(memory)
+  report.problems += await formula_problems(spec, session)   # notes: cells the formula engine can't evaluate
+  findings = next((o.findings for o in spec.outputs if o.findings is not None), None)
+  if findings is not None:
+    report.problems += findings_problems(findings, memory)
   report.problems += cited_notes(memory)
   report.problems += adoption_notes(memory)
   report.problems += flagged_notes(memory)
   if getattr(memory, "estimate", False):
     report.problems += estimate_problems(memory)
   by_name = {posixpath.basename(o.name): o for o in spec.outputs}
+  members = [f for f in await output_files(spec, session) if f.member]
   for output in spec.outputs:
     if output.format in ("app", "final message"):
       continue
@@ -98,8 +110,10 @@ async def check(spec: DeliverableSpec, session: Any, memory: Memory) -> CheckRep
     except Exception as exc:  # pylint: disable=broad-except
       problems = [CheckProblem(output.name, "missing file", f"not found ({type(exc).__name__})")]
     else:
-      # 2. Its content, by format.
+      # 2. Its content, by format; a zip's members against the zip's own sheets, sections or columns too.
       problems = check_bytes(output, data, by_name)
+      if output.format == "zip":
+        problems += member_problems(output, members, by_name)
     report.checked.append(output.name)
     report.problems += problems
 
@@ -136,6 +150,39 @@ def check_bytes(output: OutputSpec, data: bytes, by_name: dict[str, OutputSpec])
     return []
   except Exception as exc:  # pylint: disable=broad-except
     return [CheckProblem(output.name, "will not open", f"{type(exc).__name__}: {str(exc)[:200]}")]
+
+
+def findings_problems(findings: Any, memory: Memory) -> list[CheckProblem]:
+  """The findings rows code would write, cell by cell: an empty cell of a column the writer fills is a problem (the
+  finding record lacks it); a column it can't fill is a note."""
+  from .findings import FIELDS, findings_rows   # pylint: disable=import-outside-toplevel  (findings writes, check reads)
+  from .register import cells                   # pylint: disable=import-outside-toplevel
+  problems, unknown = [], []
+  known = {name for names in FIELDS.values() for name in names}
+  for row in findings_rows(memory):
+    empty = [c for c, v in zip(findings.columns, cells(findings.columns, row, FIELDS)) if not str(v).strip()]
+    filled_by_writer = [c for c in empty if same_name(c) in known]
+    unknown += [c for c in empty if same_name(c) not in known and c not in unknown]
+    if filled_by_writer:
+      problems.append(CheckProblem("findings", "findings row incomplete", f"{row['id']}: empty {', '.join(filled_by_writer)} "
+                                   "(update the finding record: correction is what it should be; each source needs "
+                                   "its page and clause)"))
+  if unknown:
+    problems.append(CheckProblem("findings", "findings column not filled", f"the findings writer fills no column named "
+                                 f"{', '.join(unknown)}", blocking=False))
+  return problems
+
+
+def member_problems(output: OutputSpec, members: list[OutputFile], by_name: dict[str, OutputSpec]) -> list[CheckProblem]:
+  """The zip's members with no spec of their own, checked against the zip's sheets, sections or columns."""
+  problems = []
+  for file in members:
+    if file.spec.name != output.name or not file.data:
+      continue
+    if file.spec.sheets or file.spec.sections or file.spec.columns:
+      inner = OutputSpec(**{**file.spec.__dict__, "name": f"{output.name}!{file.member}"})
+      problems += check_bytes(inner, file.data, by_name)
+  return problems
 
 
 def check_zip(output: OutputSpec, data: bytes, by_name: dict[str, OutputSpec]) -> list[CheckProblem]:

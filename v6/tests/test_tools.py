@@ -224,7 +224,7 @@ class ToolLayerTest(unittest.TestCase):
     task.memory.add_page(Page(document_id=book, location="sheet Rates", heading="Rates", text="Electrician 52.10 USD"))
     # Quotes sent as objects, and a workbook cited by page number (its first sheet).
     finding = task.call("record", kind="finding", fields={
-        "conflict": "two rates", "sources": [{"document": "spec.pdf", "page": 3}, {"document": "rates.xlsx", "page": 1}],
+        "conflict": "two rates", "correction": "the schedule's rate", "sources": [{"document": "spec.pdf", "page": 3}, {"document": "rates.xlsx", "page": 1}],
         "quotes": [{"quote": "limit 30 kV"}, {"quote": "52.10"}]})
     self.assertEqual(finding.preview, "recorded find-1")
     # An id on a new record, and wrong field names: told what to do.

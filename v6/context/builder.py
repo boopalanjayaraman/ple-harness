@@ -72,9 +72,9 @@ class ContextBuilder:
     #    sends no task message, and one without state sends none at the end.
     instructions = "\n\n".join(p for p in (opening.instructions, opening.memory_schema) if p)
     packages = f"\n\n# Python packages in the task's container\n{opening.task_packages}" if opening.task_packages else ""
-    task = [{"role": "user", "content": f"# The task's instruction, word for word\n{opening.task_instruction}\n\n"
-                                        f"# Task files\n{opening.file_overview}"
-                                        f"{packages}"}] if opening.task_instruction or opening.file_overview else []
+    files = f"\n\n# Task files\n{opening.file_overview}" if opening.file_overview else ""
+    task = [{"role": "user", "content": f"# The task's instruction, word for word\n{opening.task_instruction}"
+                                        f"{files}{packages}"}] if opening.task_instruction or opening.file_overview else []
     state = [{"role": "user", "content": f"# state.json\n{state_json}\n\n# summary.md\n{summary_md}"}] \
         if opening.with_state else []
 

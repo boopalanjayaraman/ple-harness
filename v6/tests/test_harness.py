@@ -498,7 +498,7 @@ class LoopTest(unittest.TestCase):
                   "source": {"document": "brief.md", "page": "p1", "clause": "1"}}}),
                    ("record", {"kind": "finding", "fields": {
                   "conflict": "the brief names one report", "sources": [{"document": "brief.md", "page": "p1"}],
-                  "quotes": ["Write output/report.md"], "decision": "one report"}}),
+                  "quotes": ["Write output/report.md"], "decision": "one report", "correction": "one report"}}),
                    ("record", {"kind": "precedence_none", "fields": {"reason": "one brief"}}),
                    ("plan", {"action": "update", "id": "plan-1", "fields": {"status": "done"}}))]
     session = LocalSession("Write output/report.md with a Summary section.", task.root, 6 * 3600)
@@ -507,7 +507,7 @@ class LoopTest(unittest.TestCase):
     self.assertEqual(rows, [tuple(columns), ("req-1", "Brief", "1", "Write output/report.md", None, None)])
     with open(findings) as f:
       self.assertEqual(f.read().splitlines(), ["finding_id,finding,documents,decision",
-                                               "find-1,the brief names one report,brief.md p1,one report"])
+                                               "find-1,the brief names one report,brief.md,one report"])
     self.assertTrue(any(log.startswith("register: 1 rows written") for log in session.logs))
     self.assertTrue(any(log.startswith("findings: 1 rows written") for log in session.logs))
     self.assertTrue(any(log.startswith("hand-in findings: 1 rows") for log in session.logs))

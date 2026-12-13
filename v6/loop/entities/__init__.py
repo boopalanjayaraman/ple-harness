@@ -26,7 +26,8 @@ from .review_gap import ReviewGap
 from .stretch import Stretch
 from .submitted_plan import SubmittedPlan
 from .submitted_review import SubmittedReview
+from .target import Target
 from .version import Version
 
 __all__ = ["BudgetState", "Gap", "ItemStart", "PlanCheckReport", "PlannedDeliverable", "PlannedItem", "PlannedStep", "PlannedWorkItem",
-           "ReviewGap", "Stretch", "SubmittedPlan", "SubmittedReview", "Version"]
+           "ReviewGap", "Stretch", "SubmittedPlan", "SubmittedReview", "Target", "Version"]

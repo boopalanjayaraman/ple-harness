@@ -36,11 +36,11 @@ matches, the reply shows the closest passages. For other kinds the quote must be
   "source": {"document": "criteria/Standard_Rev3.pdf", "page": "p14", "clause": "3.2.1"}, "quote": "not less than
   36 inches"}
 - fact: name, value, source, quote; optional unit, work_item.
-- finding: conflict (what conflicts, with the values), sources (a list of sources), quotes (a list of texts, one per
-  source); optional decision (what was used), reason.
-  e.g. {"conflict": "Breaker setting 560 A on the one-line, 640 A in the schedule", "sources": [{"document": "...",
-  "page": "p1"}, {"document": "...", "page": "sheet Settings"}], "quotes": ["560A", "640"], "decision": "640 A",
-  "reason": "the schedule is the later revision"}
+- finding: conflict (what conflicts, with the values), correction (what it should be), sources (a list of sources,
+  each with its clause or table), quotes (a list of texts, one per source); optional decision (what was used), reason.
+  e.g. {"conflict": "Breaker setting 560 A on the one-line, 640 A in the schedule", "correction": "640 A", "sources":
+  [{"document": "...", "page": "p1", "clause": "note 4"}, {"document": "...", "page": "sheet Settings", "clause":
+  "row 7"}], "quotes": ["560A", "640"], "decision": "640 A", "reason": "the schedule is the later revision"}
 - decision: question, choice, reason; optional options, work_item, requirements (ids of the requirements it
   applies), and source with quote when a document settles it.
 - calculation: name, result, script (the script file that computed it); optional function, inputs (ids of the facts

@@ -147,7 +147,7 @@ class MemoryTest(unittest.TestCase):
 
   def test_findings_check_every_quote(self):
     memory, _ = memory_with_documents()
-    finding = Finding(conflict="tension 0.008 vs 500", sources=[Source("UFC_3-501-01.pdf", "31"),
+    finding = Finding(conflict="tension 0.008 vs 500", correction="500 lb/ft", sources=[Source("UFC_3-501-01.pdf", "31"),
                                                                 Source("UFC_3-501-01.pdf", "32")],
                       quotes=["0.008 lb/cmil", "Sidewall bearing 500 lb/ft"])
     self.assertTrue(memory.add_record(finding).accepted)

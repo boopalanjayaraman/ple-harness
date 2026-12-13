@@ -47,7 +47,9 @@ import dataclasses
 
 from . import (app, check, finish, get, list_records, look, plan, query, read, record, run, scaffold, search, solve,
                submit_plan, submit_review, write)
+from ..prompts.memory_schema import MEMORY_SCHEMA
 from ..prompts.solve_reference import ESTIMATE_REFERENCE, SOLVE_REFERENCE
+from ..prompts.stage_tools import PLAN_FIELDS, RECORD_KINDS
 from .entities import ToolContext, ToolOutput, ToolResult, ToolSpec
 
 CAP_TOKENS = 1500
@@ -109,11 +111,7 @@ class ToolLayer:
     for module in STAGE_TOOLS[stage]:
       if module is solve and not compute:
         continue
-      if module is solve:
-        reference = SOLVE_REFERENCE + ("\n" + ESTIMATE_REFERENCE if settings.estimate else "")
-        specs.append(dataclasses.replace(solve.SPEC, description=f"{solve.SPEC.description}\n{reference}"))
-      else:
-        specs.append(module.SPEC)
+      specs.append(stage_spec(module, settings))
     return specs
 
   def register_app_tools(self, app_tools: list[dict[str, Any]]) -> list[ToolSpec]:
@@ -196,6 +194,27 @@ class ToolLayer:
       memory.log_error(ErrorEntry(step=step, tool=name, key=output.error_key, message=output.error[:500]))
     elif output.error_key:
       memory.resolve_errors(name, output.error_key, f"succeeded at step {step}")
+
+
+def stage_spec(module: Any, settings: Any) -> ToolSpec:
+  """A tool's spec in the stages (V6_PLAN2, Dec 13): solve with its programming reference, record with each kind's
+  fields, query with the memory schema, plan without caps; the others as they are."""
+  spec = module.SPEC
+  if module is solve:
+    reference = SOLVE_REFERENCE + ("\n" + ESTIMATE_REFERENCE if settings.estimate else "")
+    return dataclasses.replace(spec, description=f"{spec.description}\n{reference}")
+  if module is record:
+    kinds = "requirement, fact, finding, decision, work_item, precedence, precedence_none, deliverable"
+    return dataclasses.replace(spec, description=f"Add or update a record ({kinds}), with its source and an exact "
+                               f"quote. Calculations come from solve.\n{RECORD_KINDS}",
+                               fields={**spec.fields, "kind": ("string", kinds),
+                                       "fields": ("object", "the kind's fields, as listed above")})
+  if module is query:
+    return dataclasses.replace(spec, description=f"Run a read-only SQL query on the memory database.\n{MEMORY_SCHEMA}")
+  if module is plan:
+    return dataclasses.replace(spec, description="Add, update or block a plan item.",
+                               fields={**spec.fields, "fields": ("object", PLAN_FIELDS)})
+  return spec
 
 
 def refusal(mode: str, name: str) -> str:

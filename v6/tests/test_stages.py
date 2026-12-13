@@ -77,6 +77,56 @@ class PromptsTest(unittest.TestCase):
         self.assertNotIn(placeholder, text, kind)
 
 
+class DecidedTest(unittest.TestCase):
+  """Boopalan's decisions of Dec 13 on the stage prompts' findings."""
+
+  def test_the_plan_prompt_plans_no_finish_and_names_solve_and_run(self):
+    text = instructions("plan2", "/tmp/w")
+    self.assertNotIn("finish  hand in", text)
+    self.assertIn("Final assembly hands in; don't plan finish.", text)
+    self.assertIn("solve   every calculation and price", text)
+    self.assertIn("run     files only (read inputs, build the deliverable)", text)
+    self.assertIn("Code writes the register and the findings list from records", text)
+
+  def test_the_engineering_rules_let_the_instruction_win_and_mark_provisional_values(self):
+    self.assertTrue(ENGINEERING_RULES.startswith("# Engineering rules\nWhere the task instruction says otherwise, "
+                                                 "follow the instruction.\n1."))
+    self.assertIn("A value the task allows as provisional is marked as such", ENGINEERING_RULES)
+
+  def test_record_query_and_plan_describe_themselves_in_the_stages(self):
+    layer = ToolLayer(session=None, memory=Memory.open(tempfile.mkdtemp()), workspace=tempfile.mkdtemp(),
+                      task_root="/t", output_paths=["/t/o"], settings=LoopSettings(compute=True))
+    specs = {s.name: s for s in layer.stage_tools("work2")}
+    self.assertIn("- finding: conflict (what is wrong, with the values), correction (what it should be)",
+                  specs["record"].description)
+    self.assertNotIn("calculation", specs["record"].fields["kind"][1])
+    self.assertIn("Memory database", specs["query"].description)
+    self.assertNotIn("cap", specs["plan"].fields["fields"][1])
+
+  def test_briefs_list_requirements_compactly_and_documents_by_file_name(self):
+    from v6.loop.stage_briefs import precedence2_brief, requirement_lines
+    from v6.memory.entities import Document, Page, Requirement, Source
+    memory = Memory.open(tempfile.mkdtemp())
+    doc = memory.add_document(Document(path="criteria/Std_Rev3.pdf", kind="pdf", size=1, title="Standard"))
+    memory.add_page(Page(document_id=doc, location="p2", heading="", text="Cover shall be not less than 36 inches."))
+    memory.add_record(Requirement(rule="minimum cover", source=Source("criteria/Std_Rev3.pdf", "p2", "3.2"),
+                                  quote="not less than 36 inches", document="Std Rev 3", value="36", unit="in",
+                                  work_item="W01, W02"))
+    self.assertIn("- req-1 [W01, W02] Std Rev 3 3.2: 36 in", requirement_lines(memory))
+    self.assertIn("| file Std_Rev3.pdf |", precedence2_brief(memory, "the task"))
+
+
+class SubmitPlanTest(unittest.TestCase):
+
+  def test_deliverable_paths_are_stored_under_the_task_folder(self):
+    layer = ToolLayer(session=None, memory=Memory.open(tempfile.mkdtemp()), workspace=tempfile.mkdtemp(),
+                      task_root="/filesystem", output_paths=["/filesystem/task/output"],
+                      task_folder="/filesystem/task", settings=LoopSettings(plan2=True))
+    layer.set_stretch("plan2", 0)
+    asyncio.run(layer.call("submit_plan", PLAN, 1, "c1"))
+    self.assertEqual([d.name for d in layer.ctx.memory.deliverables()], ["/filesystem/task/output/report.md"])
+
+
 class ToolsTest(unittest.TestCase):
 
   def layer(self, **settings) -> ToolLayer:
@@ -189,9 +239,13 @@ class RunTest(unittest.TestCase):
     self.assertEqual([t["function"]["name"] for t in contents.tool_lists[work.tools_id]][-1], "plan")
     sent = json.dumps(reader.rebuild_request(contents, work.call_id))
     self.assertIn("A review and fixes follow the work.", sent)
+    self.assertIn("# The task's instruction, word for word", sent)      # work opens with the instruction (Dec 13)
+    review = json.dumps(reader.rebuild_request(contents, contents.calls[7].call_id))
+    self.assertIn("# The task's instruction, word for word", review)
+    self.assertIn("# Money and time left", review)
     self.assertNotIn("state.json", sent)
     refused = json.dumps(reader.rebuild_request(contents, contents.calls[5].call_id))
-    self.assertIn("not marked done: since I1 started, nothing it writes (report.md) has changed", refused)
+    self.assertIn("not marked done: since I1 started, nothing it writes (report.md > summary) has changed", refused)
 
   def test_the_backstop_asks_once_after_three_calls_without_progress(self):
     search = ("search", {"words": "brief"})

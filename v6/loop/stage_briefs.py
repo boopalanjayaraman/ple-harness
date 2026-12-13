@@ -28,6 +28,8 @@ Decisions:
 
 from __future__ import annotations
 
+import json
+
 from ..deliverables.entities import CheckReport, DeliverableSpec, UntracedNumber
 from ..intake.overview import HEADING_CHARS, document_headings
 from ..memory.entities import FactConflict, PlanItem
@@ -39,6 +41,8 @@ FOLLOW_UP = "A review and fixes follow the work."
 NOT_COVERED = ("governing document without requirements", "cited clause not recorded", "cited name not resolved yet")
 MARKS = {"done": "x", "in progress": ">", "blocked": "!", "pending": " "}
 DOCUMENT_TOKENS = 8000
+REQUIREMENT_TOKENS = 20000   # the requirements' compact list is never cut below this (Dec 13)
+REQUIREMENTS_NOTE = "id [work items] document clause: value and unit; the full text with get"
 CHARS_PER_TOKEN = 4
 
 
@@ -58,17 +62,33 @@ def in_order(memory: Memory) -> list[PlanItem]:
 
 
 def stage_records(memory: Memory, item: PlanItem) -> list[str]:
-  """The records an item needs (briefs.item_records), and the requirements of its work item where a requirement
-  names several work items at once ("C01, C02, C03")."""
-  lines = item_records(memory, item)
-  if item.work_item:
-    for r in memory.conn.execute("SELECT id, work_item, wording, source_document, clause FROM records WHERE current = 1 "
-                                 "AND kind = 'requirement' AND work_item LIKE ? ORDER BY row", (f"%{item.work_item}%",)):
-      names = [w.strip() for w in str(r["work_item"]).split(",")]
-      if item.work_item in names and len(names) > 1:
-        lines.append(f"- {r['id']} [requirement, {r['work_item']}] {one_line(r['wording'], 160)} "
-                     f"({r['source_document']} {r['clause'] or ''})".rstrip())
-  return [one_line(line, 400) for line in lines]
+  """The records an item needs (briefs.item_records), requirements left out: they come as their own full list."""
+  return [one_line(line, 400) for line in item_records(memory, item) if "[requirement" not in line]
+
+
+def requirement_lines(memory: Memory) -> str:
+  """Every current requirement, one compact line each (id, work items, document and clause, value and unit), never
+  cut below REQUIREMENT_TOKENS; the full text is through get."""
+  lines = []
+  for r in memory.conn.execute(
+      "SELECT id, work_item, clause, json_extract(fields, '$.document') AS document, json_extract(fields, '$.value') AS "
+      "value, json_extract(fields, '$.unit') AS unit, json_extract(fields, '$.limits') AS limits FROM records WHERE "
+      "kind = 'requirement' AND current = 1 ORDER BY row"):
+    value = " ".join(str(v) for v in (r["value"], r["unit"]) if v not in (None, "")) or limits_text(r["limits"]) or "-"
+    lines.append(f"- {r['id']} [{r['work_item'] or 'all'}] {one_line(r['document'], 60)} {r['clause'] or ''}: {value}")
+  return (REQUIREMENTS_NOTE + "\n" + capped(lines, REQUIREMENT_TOKENS, "use list for the rest")) if lines else "none yet"
+
+
+def limits_text(limits: object) -> str:
+  """A range as "10 to 30 degC" from a requirement's limits (JSON text), or ""."""
+  try:
+    found = json.loads(limits) if isinstance(limits, str) else (limits or {})
+  except ValueError:
+    return ""
+  low, high = found.get("min"), found.get("max")
+  span = f"{low} to {high}" if low is not None and high is not None else (f"at least {low}" if low is not None else
+                                                                          f"at most {high}" if high is not None else "")
+  return f"{span} {found.get('unit', '')}".strip() if span else ""
 
 
 def checklist(memory: Memory) -> str:
@@ -87,9 +107,9 @@ def work2_brief(memory: Memory, item: PlanItem, usd_left: float | None, minutes_
   # 2. A fix item's gap, with its evidence.
   if item.kind == "fix" and item.gap:
     parts.append("# The gap it must close\n" + item.gap)
-  # 3. The records it needs; the plan; money and time.
-  parts.append("# Records it needs\n" + capped(stage_records(memory, item), RECORDS_TOKENS,
-                                                "use search, list and get for more"))
+  # 3. The records it needs (the requirements as their full compact list); the plan; money and time.
+  parts.append("# Records it needs\n## Requirements\n" + requirement_lines(memory) + "\n## Other records\n" +
+               capped(stage_records(memory, item), RECORDS_TOKENS, "use search, list and get for more"))
   parts.append("# The plan\n" + checklist(memory))
   parts.append("# Money and time left\n" + money_and_time(usd_left, minutes_left) + "\n" + FOLLOW_UP)
   return "\n\n".join(parts)
@@ -111,23 +131,15 @@ def spec_text(spec: DeliverableSpec) -> str:
   return "\n".join(lines) or "(no deliverable recorded)"
 
 
-def review2_brief(memory: Memory, instruction: str, spec: DeliverableSpec, report: CheckReport,
-                  untraced: list[UntracedNumber], conflicts: list[FactConflict], listing: str) -> str:
-  """The task instruction, the spec, the plan items with done_when and report, the requirements with their page's
-  words, code's evidence, and the deliverable's files."""
+def review2_brief(memory: Memory, spec: DeliverableSpec, report: CheckReport, untraced: list[UntracedNumber],
+                  conflicts: list[FactConflict], listing: str, usd_left: float | None, minutes_left: float) -> str:
+  """The spec, the plan items with done_when and report, the requirements, code's evidence, the deliverable's files,
+  and money and time left (Dec 13). The task instruction is in the review's fixed opening."""
   # 1. The plan items, each with its done_when and its report (the done note).
   items = [f"- {i.item_id} [{i.kind}, {i.status}] {one_line(i.text, 120)} | done_when: "
            f"{one_line('; '.join(map(str, i.criteria)), 300)} | report: {one_line(i.note, 400) or '-'}"
            for i in in_order(memory)]
 
-  # 2. The requirements, each with the words of its page.
-  requirements = [f"- {r['id']} [{r['work_item'] or 'task'}, {r['status']}] {r['source_document']} {r['clause'] or ''}: "
-                  f"{one_line(r['text'] or r['wording'], 240)}" + (f" ({r['value']} {r['unit'] or ''}".rstrip() + ")"
-                                                                   if r["value"] not in (None, "") else "")
-                  for r in memory.conn.execute(
-                      "SELECT id, work_item, status, wording, source_document, clause, json_extract(fields, "
-                      "'$.source_text') AS text, json_extract(fields, '$.value') AS value, json_extract(fields, "
-                      "'$.unit') AS unit FROM records WHERE kind = 'requirement' AND current = 1 ORDER BY row")]
 
   # 3. Code's evidence.
   problems = [f"- {p.output}: {p.kind}: {p.detail[:300]}" for p in report.problems if p.kind not in NOT_COVERED]
@@ -145,13 +157,12 @@ def review2_brief(memory: Memory, instruction: str, spec: DeliverableSpec, repor
               "\n\n## Requirement limits that failed\n" + ("\n".join(failed) or "none") +
               "\n\n## Documents or sections not covered\n" + ("\n".join(covered) or "none"))
 
-  # 4. In the prompt's order.
-  return ("# The task's instruction, word for word\n" + instruction.strip() + "\n\n"
-          "# The deliverable spec\n" + spec_text(spec) + "\n\n"
+  # 4. In the prompt's order (the instruction opens the request).
+  return ("# The deliverable spec\n" + spec_text(spec) + "\n\n"
           "# The plan items\n" + capped(items, LIST_TOKENS, "use list or query for the rest") + "\n\n"
-          "# The requirements recorded\n" + capped(requirements, RECORDS_TOKENS, "use list or query for the rest") +
+          "# The requirements recorded\n" + requirement_lines(memory) +
           "\n\n# Code's evidence\n" + evidence + "\n\n"
-          "# The deliverable's files\n" + listing)
+          "# The deliverable's files\n" + listing + "\n\n# Money and time left\n" + money_and_time(usd_left, minutes_left))
 
 
 def final2_brief(memory: Memory, listing: str, report: CheckReport, blank: list[str], not_in: list[str],
@@ -190,7 +201,9 @@ def precedence2_brief(memory: Memory, instruction: str) -> str:
   for per_file in (12, 6, 3, 0):
     lines = []
     for r in rows:
-      lines.append(f"- {r['path']} | {(r['title'] or '')[:80]} | revision {r['revision'] or '-'} | {r['date'] or '-'}")
+      # Where intake found no revision, the file's name stands in (it often carries the revision, Dec 13).
+      revision = f"revision {r['revision']}" if r["revision"] else f"file {r['path'].rsplit('/', 1)[-1]}"
+      lines.append(f"- {r['path']} | {(r['title'] or '')[:80]} | {revision} | {r['date'] or '-'}")
       shown = [h[:HEADING_CHARS] for h in headings[r["id"]][:per_file]]
       if shown:
         lines.append("    sections: " + " · ".join(shown))

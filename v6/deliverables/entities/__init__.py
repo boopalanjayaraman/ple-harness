@@ -20,6 +20,7 @@ from .deliverable_spec import DeliverableSpec
 from .fallback_result import FallbackResult
 from .findings_result import FindingsResult
 from .findings_spec import FindingsSpec
+from .output_file import OutputFile
 from .output_spec import OutputSpec
 from .package_result import PackageResult
 from .register_result import RegisterResult

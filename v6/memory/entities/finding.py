@@ -24,5 +24,6 @@ class Finding:
   conflict: str                   # what conflicts, with the values
   sources: list[Source]           # the documents and locations involved
   quotes: list[str]               # one quote per source, each checked
+  correction: str = ""            # what it should be (required: the findings list's correction column, run18 fix 1)
   decision: str = ""              # what was used
   reason: str = ""

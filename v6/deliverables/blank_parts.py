@@ -27,6 +27,8 @@ Decisions:
   - Placeholders are words only (TBD, TODO, TBA, placeholder, XXX, ??): a round number may be a placeholder, but code
     can't tell it from a value, so that is left to the review.
   - The final message and app outputs are not parts code can read here; final assembly writes the final message.
+  - A zip's members are read as they will be handed in (output_files.py: beside the zip, or inside it), and a
+    member's sheets and sections are the zip's, named with the zip's name (run18 fix 3).
 """
 
 from __future__ import annotations
@@ -40,6 +42,7 @@ from typing import Any
 
 from .check import check_docx, check_sections
 from .entities import DeliverableSpec, OutputSpec
+from .output_files import output_files
 from .scaffold import ITEM_COLUMNS, same_name
 
 PLACEHOLDER = re.compile(r"^\s*(tbd|tba|todo|placeholder|x{3,}|\?+)\s*$", re.IGNORECASE)
@@ -49,21 +52,15 @@ async def blank_parts(spec: DeliverableSpec, session: Any) -> list[str]:
   """Every part of the deliverable still blank, in the spec's order."""
   own = {posixpath.basename(o.name) for o in spec.outputs}
   blank: list[str] = []
-  for output in spec.outputs:
-    if output.format in ("app", "final message"):
-      continue
-    # 1. The file; missing or empty, every part of it is blank.
-    try:
-      data = await session.read_file(output.name)
-    except Exception:  # pylint: disable=broad-except
-      data = b""
-    if not data:
-      blank += parts_of(output, own)
+  for file in await output_files(spec, session):
+    # 1. An output missing or empty: every part of it is blank. A missing member is the zip's to report.
+    if not file.data:
+      blank += [] if file.member else parts_of(file.spec, own)
       continue
 
     # 2. Its parts, by format; a file that won't open is left to check.
     try:
-      blank += blank_in(output, data, own)
+      blank += [p for p in blank_in(file.spec, file.data, own) if p not in blank]
     except Exception:  # pylint: disable=broad-except
       continue
   return blank

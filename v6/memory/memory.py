@@ -54,7 +54,7 @@ AnyRecord = Requirement | Fact | Finding | Decision | Calculation | WorkItem | P
 # Record kinds: class, id prefix, and the fields whose words are searched.
 KINDS = {"requirement": (Requirement, "req", ("rule", "value", "unit", "condition")),
          "fact": (Fact, "fact", ("name", "value", "unit")),
-         "finding": (Finding, "find", ("conflict", "decision", "reason")),
+         "finding": (Finding, "find", ("conflict", "correction", "decision", "reason")),
          "decision": (Decision, "dec", ("question", "choice", "reason")),
          "calculation": (Calculation, "calc", ("name", "result", "unit")),
          "work_item": (WorkItem, "item", ("item_id", "kind", "note")),
@@ -238,6 +238,9 @@ class Memory:
     if isinstance(record, Fact):
       return check_quote(self.conn, record.source.document, record.source.page, record.quote)
     if isinstance(record, Finding):
+      # A finding says what it should be: the findings list's correction column (run18 fix 1, Dec 12).
+      if not str(record.correction or "").strip():
+        return "a finding needs a correction: what the value or text should be"
       if not record.sources or len(record.sources) != len(record.quotes):
         return "a finding needs one quote per source"
       problems = [check_quote(self.conn, s.document, s.page, q) for s, q in zip(record.sources, record.quotes)]

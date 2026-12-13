@@ -82,6 +82,7 @@ from .deliverables.blank_parts import blank_parts
 from .deliverables.check import check
 from .deliverables.fallback_report import write_fallback_section
 from .deliverables.findings import write_findings
+from .deliverables.formula_values import save_formula_values
 from .deliverables.package import package
 from .deliverables.register import write_register
 from .deliverables.scaffold import scaffold
@@ -131,6 +132,7 @@ NUDGE = "Continue with the tools on this item. When its criteria are met, update
 UNCAPPED = 10**6
 BACKSTOP_CALLS = 3
 STAGES = ("work2", "review2", "final2", "replan2", "precedence2")
+WITH_INSTRUCTION = ("work2", "review2", "final2")   # stages whose fixed opening carries the task instruction
 NUDGE2 = ("Continue the item with the tools. When each done_when is confirmed, update it to done (plan action=update) "
           "with the report; if it can't be done, mark it blocked with what is missing.")
 BACKSTOP = ("This item has made no progress in its last {calls} calls: no new record and no change in the output. "
@@ -287,9 +289,11 @@ class Run:
       self.openings["plan2"] = FixedOpening(instructions=instructions("plan2", settings.task_mem_dir),
                                             task_instruction="", file_overview="", memory_schema="",
                                             tools=openai_tools(self.layer.plan2_tools()), with_state=False)
-      # Each stage the same way: its prompt alone, its own tools, and its brief (no state.json).
+      # Each stage the same way: its prompt, its own tools, and its brief (no state.json); work, fix, review and final
+      # assembly open with the task instruction, word for word (Dec 13).
       for kind in STAGES:
-        self.openings[kind] = FixedOpening(instructions=instructions(kind, settings.task_mem_dir), task_instruction="",
+        task = session.instruction if kind in WITH_INSTRUCTION else ""
+        self.openings[kind] = FixedOpening(instructions=instructions(kind, settings.task_mem_dir), task_instruction=task,
                                            file_overview="", memory_schema="",
                                            tools=openai_tools(self.layer.stage_tools(kind)), with_state=False)
 
@@ -395,7 +399,10 @@ class Run:
 
   async def _work_items2(self) -> None:
     """The plan's items, priority 1 first, until none can start or money or time runs out; one re-plan when items
-    remain that can't start (D-48)."""
+    remain that can't start (D-48). I0 (document standing) runs before any other item (Dec 13)."""
+    first = self.memory.plan_item(SEEDED)
+    if first is not None and first.status in ("pending", "in progress") and not self._new_work_stop():
+      await self._precedence2(first)
     while not self.stopped:
       if self._new_work_stop():
         return
@@ -414,7 +421,7 @@ class Run:
     model (or after it stopped without finishing); back to pending when money or time stopped it."""
     # 1. Started: in progress, and where it starts (for the done rule).
     self.memory.plan_update(item.item_id, {"status": "in progress", "step": self.calls + 1})
-    self.layer.ctx.item_starts[item.item_id] = await item_start(self.memory, self.session, self.output, item)
+    self.layer.ctx.item_starts[item.item_id] = await item_start(self.memory, self.session, await self._spec(), item, True)
 
     # 2. Its stretch: the work prompt, and its brief.
     phase = "fix" if item.kind == "fix" else "work"
@@ -458,8 +465,9 @@ class Run:
     spec = await self._spec()
     report = await check(spec, self.session, self.memory)
     untraced = await untraced_numbers(spec, self.memory, self.session, self.settings.memory_dir)
-    brief = review2_brief(self.memory, self.session.instruction, spec, report, untraced,
-                          fact_conflicts(self.memory.conn), await self._listing())
+    state = self.budget.state(self.calls)
+    brief = review2_brief(self.memory, spec, report, untraced, fact_conflicts(self.memory.conn), await self._listing(),
+                          state.usd_left if state.usd_limit else None, state.minutes_left)
 
     # 2. Its stretch, until submit_review (or money or time).
     self.layer.ctx.submitted_review = None
@@ -591,6 +599,8 @@ class Run:
     # 1. Marked in progress, with its cap (an item given none gets the loop's item cap from here).
     cap = item.cap or item.calls_used + self.settings.item_calls
     self.memory.plan_update(item.item_id, {"status": "in progress", "step": self.calls + 1, "cap": cap})
+    # Where it starts, for the done rule (D-57 as amended Dec 13: done means it changed what it serves).
+    self.layer.ctx.item_starts[item.item_id] = await item_start(self.memory, self.session, await self._spec(), item, False)
     phase = "fix" if item.kind == "fix" else "work"
     pass_name = self.pass_name
 
@@ -1048,7 +1058,8 @@ class Run:
     return (listing.get("output") or "(no output files)")[:4000]
 
   async def _hand_in(self) -> None:
-    """The register and findings from the records, zips rebuilt, the deliverables checked, the final message set."""
+    """The register and findings from the records, the workbooks' formula values saved, zips rebuilt, the deliverables
+    checked, the final message set."""
     spec = await self._spec()
     written = await write_register(spec, self.memory, self.session)
     if written.file:
@@ -1057,6 +1068,9 @@ class Run:
     findings = await write_findings(spec, self.memory, self.session)
     if findings.file:
       await self._note(f"hand-in findings: {findings.rows} rows" + (f"; {findings.note}" if findings.note else ""))
+    # Every workbook's formula values saved, formulas kept live, before the zips are rebuilt (run18 fix 2).
+    values = await save_formula_values(spec, self.session)
+    await self._note("hand-in formula values: " + ("; ".join(values) or "no workbook"))
     packed = await package(spec, self.session)
     report = await check(spec, self.session, self.memory)
     problems = "; ".join(f"{p.output}: {p.kind}" for p in report.problems[:10]) or "none"

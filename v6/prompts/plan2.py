@@ -12,7 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The plan step's instructions with V6_PLAN2 on: Boopalan's text of Dec 12, word for word. Used as given, never passed
+"""The plan step's instructions with V6_PLAN2 on: Boopalan's text of Dec 12, word for word, with Boopalan's changes of Dec 13
+(the solve and run lines; finish out of the tool list, "Final assembly hands in; don't plan finish."; who writes the
+register and the findings list). Used as given, never passed
 through str.format (its JSON braces are literal)."""
 
 PLAN2 = """You are the design engineer responsible for this deliverable. A checking engineer will review it against the task and its governing documents.
@@ -42,6 +44,7 @@ Anything not in the plan will not be done.
    - done_when: checks someone can confirm by opening the output or the records.
 3. Values: never plan a placeholder, a provisional value or a guess. If an input is missing, the item records the assumption and its basis.
 4. Conflicts: any item that meets two sources disagreeing records a finding. The findings item compares the recorded facts and writes the findings list.
+   Code writes the register and the findings list from records; items produce those records (writes: records: requirements, findings), not the sheets.
 5. Priority and order:
    - 1: requirements and shared inputs;
    - 2: work items;
@@ -53,11 +56,11 @@ Anything not in the plan will not be done.
 search  find pages and records by words, clause or document
 read    read pages, sheets or parts of a file
 record  save a requirement, fact, finding or decision, with its source quote
-solve   run a calculation; results are saved and tested against requirement limits. Also prices: lines, markups, totals, alternatives
-run     run a command or script on the task's files
+solve   every calculation and price
+run     files only (read inputs, build the deliverable)
 write   write a file
 check   check the deliverable for missing or wrong parts
-finish  hand in
+Final assembly hands in; don't plan finish.
 In this step you may use search and read only.
 
 # Output

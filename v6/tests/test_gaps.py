@@ -25,6 +25,7 @@ from types import SimpleNamespace
 import openpyxl
 
 from v6.deliverables.blank_parts import blank_parts
+from v6.deliverables.check import check
 from v6.deliverables.entities import (CheckProblem, CheckReport, DeliverableSpec, FindingsSpec, OutputSpec,
                                       RegisterSpec, SheetSpec)
 from v6.deliverables.fallback_report import write_fallback_section
@@ -288,9 +289,10 @@ class FindingsAndFallbackTest(unittest.TestCase):
   def setUp(self):
     self.files = Files()
     memory = self.files.memory
-    doc = memory.add_document(Document(path="spec.pdf", kind="pdf", size=1, title="Spec"))
+    doc = memory.add_document(Document(path="specs/spec.pdf", kind="pdf", size=1, title="Spec", revision="C"))
     memory.add_page(Page(document_id=doc, location="p1", heading="", text="Depth 8 ft. Depth 9 ft on sheet 2."))
-    memory.add_record(Finding(conflict="depth 8 ft or 9 ft", sources=[Source(document="spec.pdf", page="p1")],
+    memory.add_record(Finding(conflict="depth 8 ft or 9 ft", correction="9 ft",
+                              sources=[Source(document="specs/spec.pdf", page="p1", clause="Table 2")],
                               quotes=["Depth 8 ft"], decision="9 ft", reason="the later sheet"))
 
   def test_the_findings_sheet_is_written_by_code_with_its_columns_by_name(self):
@@ -300,7 +302,18 @@ class FindingsAndFallbackTest(unittest.TestCase):
     result = asyncio.run(write_findings(spec, self.files.memory, self.files.session))
     self.assertEqual((result.rows, result.note), (1, ""))
     rows = list(openpyxl.load_workbook(findings)["Findings"].iter_rows(values_only=True))
-    self.assertEqual(rows[1], ("find-1", "depth 8 ft or 9 ft", "spec.pdf p1", "9 ft", None))
+    self.assertEqual(rows[1], ("find-1", "depth 8 ft or 9 ft", "spec.pdf, Rev C", "9 ft", None))
+
+  def test_every_findings_column_is_filled_from_the_record(self):
+    # Run18 fix 1: the task's columns: the file name with its revision, the page with its clause, defect, correction.
+    findings = os.path.join(self.files.root, "output", "findings.xlsx")
+    spec = DeliverableSpec(outputs=[OutputSpec(name=findings, format="xlsx", findings=FindingsSpec(
+        file=findings, sheet="Findings", columns=["finding_id", "document", "location", "defect", "correction"]))])
+    asyncio.run(write_findings(spec, self.files.memory, self.files.session))
+    rows = list(openpyxl.load_workbook(findings)["Findings"].iter_rows(values_only=True))
+    self.assertEqual(rows[1], ("find-1", "spec.pdf, Rev C", "p1, Table 2", "depth 8 ft or 9 ft", "9 ft"))
+    report = asyncio.run(check(spec, self.files.session, self.files.memory))
+    self.assertNotIn("findings row incomplete", [p.kind for p in report.problems])
 
   def test_the_fallback_section_lists_findings_assumptions_and_what_wasnt_done(self):
     memory = self.files.memory

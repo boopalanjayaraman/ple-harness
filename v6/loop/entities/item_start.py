@@ -12,12 +12,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""ItemStart: where an item started (V6_PLAN2): the newest record then, and a digest of each file it writes."""
+"""ItemStart: where an item started: the newest record then, and a digest of each thing it writes (run18 fix 4)."""
 
 from dataclasses import dataclass, field
+
+from .target import Target
 
 
 @dataclass
 class ItemStart:
   record_row: int                 # the records table's last row when the item started
-  prints: dict[str, str] = field(default_factory=dict)   # file name -> digest of its bytes ("" when missing)
+  prints: dict[Target, str] = field(default_factory=dict)   # each target -> digest of its content then

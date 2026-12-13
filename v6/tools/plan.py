@@ -22,7 +22,8 @@ Decisions:
   - In the review, every added item is a fix item, tagged with the next round, naming its gap ("kind: why").
   - Done means in the deliverable (D-57): an item can't be marked done while a part of the deliverable it serves is
     blank; it stays in progress, and the model is told which parts. The final message is left out (final assembly
-    writes it).
+    writes it). Amended Dec 13 (run18 fix 4): nor unless, since it started, it changed a part it serves (per sheet, or
+    per its work item's rows) or added a requirement or finding (loop/item_progress.py).
   - In a work stretch, every change runs the plan check again and its problems come back as a note, not a failure:
     the model is told, and the work goes on.
   - With V6_PLAN2 (stages work2 and replan2): no passes and no caps; an item added without a priority gets 2 (a work
@@ -72,17 +73,23 @@ async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
     fields.update(kind="fix", priority=FIX_PRIORITY, round=ctx.round + 1)
 
   # 3. Done only when the parts it serves are no longer blank (D-57).
-  blank = []
+  blank, unchanged = [], ""
   if args["action"] == "update" and fields.get("status") == "done" and ctx.mode != "review":
     blank = await blank_served(ctx, str(args.get("id") or ""))
     if blank:
       fields.update(status="in progress", note=f"not done: still blank: {', '.join(blank)}")
+    else:
+      unchanged = await not_changed(ctx, str(args.get("id") or ""))
+      if unchanged:
+        fields.update(status="in progress", note=f"not done: {unchanged}")
   item = ctx.memory.plan(PlanChange(action=str(args["action"]), item_id=str(args.get("id") or ""), fields=fields))
   ready = ctx.memory.next_plan_item()
   text = f"{item.item_id} [{item.kind}, {item.status}, priority {item.priority}] {item.text}"
   if blank:
     text += (f"\nnot marked done: these parts it serves are still blank: {', '.join(blank)}; write its results into "
              "the deliverable, then mark it done")
+  if unchanged:
+    text += f"\nnot marked done: {unchanged}; write its results into the deliverable, then mark it done"
   text += f"\nnext ready: {ready.item_id}: {ready.text}" if ready else "\nnext ready: none"
 
   # 4. In a work stretch, the plan check again, as a note.
@@ -106,9 +113,10 @@ async def run_stage(ctx: ToolContext, args: dict[str, Any], fields: dict[str, An
   refused = ""
   if args["action"] == "update" and fields.get("status") == "done":
     item, start = ctx.memory.plan_item(item_id), ctx.item_starts.get(item_id)
-    changed = await what_changed(ctx.memory, ctx.session, ctx.output_paths[0], item, start) if item and start else []
-    if not changed:
-      refused = (f"not marked done: since {item_id} started, nothing it writes ({target_names(item) if item else '-'}) "
+    spec = await load_spec(ctx.memory, ctx.session, ctx.workspace)
+    changed = await what_changed(ctx.memory, ctx.session, spec, item, start, True) if item and start else []
+    if changed is not None and not changed:
+      refused = (f"not marked done: since {item_id} started, nothing it writes ({target_names(item, True, start) if item else '-'}) "
                  "has changed. Write its results into the deliverable (or record what it produces), then mark it "
                  "done with the report." if start else f"not marked done: {item_id} hasn't been started")
       fields.update(status="in progress")
@@ -116,6 +124,21 @@ async def run_stage(ctx: ToolContext, args: dict[str, Any], fields: dict[str, An
   item = ctx.memory.plan(PlanChange(action=str(args["action"]), item_id=item_id, fields=fields))
   text = f"{item.item_id} [{item.kind}, {item.status}, priority {item.priority}] {item.text}"
   return ToolOutput(text=text + (f"\n{refused}" if refused else ""), error_key="plan")
+
+
+async def not_changed(ctx: ToolContext, item_id: str) -> str:
+  """Why the item can't be done yet (D-57 as amended Dec 13, run18 fix 4): since it started it changed no part it
+  serves and added no requirement or finding; "" when it did, or when it names nothing code can look at, or when the
+  loop didn't start it."""
+  item, start = ctx.memory.plan_item(item_id), ctx.item_starts.get(item_id)
+  if item is None or start is None:
+    return ""
+  spec = await load_spec(ctx.memory, ctx.session, ctx.workspace)
+  changed = await what_changed(ctx.memory, ctx.session, spec, item, start, False)
+  if changed is None or changed:
+    return ""
+  return (f"since it started, nothing it serves ({target_names(item, False, start)}) has changed, and no requirement or "
+          "finding was added")
 
 
 async def blank_served(ctx: ToolContext, item_id: str) -> list[str]:

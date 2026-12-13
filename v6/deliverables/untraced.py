@@ -28,6 +28,8 @@ Decisions:
   - Numbers match within 0.5 %, so a value shown rounded still matches its record.
   - Zeros and true/false are left out; they say nothing on their own.
   - A row belongs to the work item whose id is in its first two cells; others are the task's.
+  - A zip's workbooks and CSVs are read as they will be handed in (output_files.py), so a deliverable recorded as one
+    zip is read too (run18 fix 3: on Dec 11 none of its numbers were).
 """
 
 from __future__ import annotations
@@ -41,6 +43,7 @@ from typing import Any
 
 from ..memory.memory import Memory
 from .entities import DeliverableSpec, OutputSpec, UntracedNumber
+from .output_files import output_files
 from .spec import copy_template
 
 TOLERANCE = 0.005
@@ -53,29 +56,31 @@ async def untraced_numbers(spec: DeliverableSpec, memory: Memory, session: Any, 
   known = record_numbers(memory)
   work_items = {r[0] for r in memory.conn.execute(
       "SELECT DISTINCT work_item FROM records WHERE kind = 'work_item' AND current = 1 AND work_item != ''")}
-  skipped = {o.register.file for o in spec.outputs if o.register} | {o.findings.file for o in spec.outputs if o.findings}
-  register_sheets = {(o.register.file, o.register.sheet) for o in spec.outputs if o.register}
-  findings_sheets = {(o.findings.file, o.findings.sheet) for o in spec.outputs if o.findings}
+  # The register and findings files are code's, matched by name (they may sit inside a zip).
+  skipped = {posixpath.basename(o.register.file) for o in spec.outputs if o.register} | \
+      {posixpath.basename(o.findings.file) for o in spec.outputs if o.findings}
+  code_sheets_of = {}
+  for o in spec.outputs:
+    for written in (o.register, o.findings):
+      if written is not None:
+        code_sheets_of.setdefault(posixpath.basename(written.file), set()).add(written.sheet)
   found: list[UntracedNumber] = []
-  for output in spec.outputs:
+  for file in await output_files(spec, session):
     # 1. The file (workbooks and CSVs only; a CSV that is the register or findings list is code's).
-    if output.format not in ("xlsx", "xlsm", "csv") or (output.format == "csv" and output.name in skipped):
-      continue
-    try:
-      data = await session.read_file(output.name)
-    except Exception:  # pylint: disable=broad-except
+    output, name = file.spec, posixpath.basename(file.member or file.spec.name)
+    if output.format not in ("xlsx", "xlsm", "csv") or (output.format == "csv" and name in skipped) or not file.data:
       continue
 
     # 2. Its numbers, then those no record holds.
     try:
       if output.format == "csv":
-        cells = csv_numbers(data, work_items)
+        cells = csv_numbers(file.data, work_items)
       else:
-        code_sheets = {s for f, s in register_sheets | findings_sheets if f == output.name}
-        cells = workbook_numbers(data, await template_values(output, session, workspace), work_items, code_sheets)
+        cells = workbook_numbers(file.data, await template_values(output, session, workspace), work_items,
+                                 code_sheets_of.get(name, set()))
     except Exception:  # pylint: disable=broad-except
       continue
-    found += [UntracedNumber(output=posixpath.basename(output.name), location=where, value=value, work_item=item)
+    found += [UntracedNumber(output=name, location=where, value=value, work_item=item)
               for where, value, item in cells if not traced(value, known)]
   return found
 
@@ -165,17 +170,17 @@ async def template_values(output: OutputSpec, session: Any, workspace: str) -> d
 
 async def results_not_in(spec: DeliverableSpec, memory: Memory, session: Any) -> list[str]:
   """The calculations whose number appears nowhere in the deliverable's workbooks and CSVs, one line each (final
-  assembly's brief with V6_PLAN2). When no workbook or CSV can be read (a zip, for now), every calculation is listed,
-  with a note that code couldn't compare."""
+  assembly's brief with V6_PLAN2), zip members included. When no workbook or CSV can be read, every calculation is
+  listed, with a note that code couldn't compare."""
   # 1. Every number in the readable workbooks and CSVs.
   numbers: list[float] = []
   readable = False
-  for output in spec.outputs:
-    if output.format not in ("xlsx", "xlsm", "csv"):
+  for file in await output_files(spec, session):
+    if file.spec.format not in ("xlsx", "xlsm", "csv") or not file.data:
       continue
     try:
-      data = await session.read_file(output.name)
-      cells = csv_numbers(data, set()) if output.format == "csv" else workbook_numbers(data, {}, set(), set())
+      cells = (csv_numbers(file.data, set()) if file.spec.format == "csv"
+               else workbook_numbers(file.data, {}, set(), set()))
     except Exception:  # pylint: disable=broad-except
       continue
     readable = True
