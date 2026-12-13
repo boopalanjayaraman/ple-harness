@@ -33,3 +33,5 @@ class ToolContext:
   pass_name: str = ""             # the pass items added now belong to: "draft", "round N" ("" in a review)
   settings: Any = None            # the loop's settings (LoopSettings): the computation runtime's switch and limits
   solve_records: list[Any] = field(default_factory=list)   # solve calls made, for the loop to write to the run log
+  submitted_review: Any = None    # the review submit_review took (V6_PLAN2), for the loop to read
+  item_starts: dict[str, Any] = field(default_factory=dict)   # V6_PLAN2: each item's start (records and files)

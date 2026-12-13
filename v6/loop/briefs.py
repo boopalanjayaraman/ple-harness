@@ -243,15 +243,7 @@ def work_brief(memory: Memory, item: PlanItem, phase: str, cap: int, notice: str
   """The item's goal, steps, inputs, outputs, criteria and cap, the records it needs, any open errors, and the known
   gaps of the items it waits for that stopped; notice: a line from the loop (pass 1's minimal draft)."""
   # 1. The records it needs.
-  wanted = {s.strip() for s in [item.work_item, *item.serves] if str(s).strip()}
-  names = [str(i).strip() for i in item.inputs]
-  kinds = [n.lower().rstrip("s").replace(" ", "_") for n in names]
-  rows = memory.conn.execute(
-      "SELECT id, kind, work_item, wording, source_document, source_page FROM records WHERE current = 1 "
-      "AND kind NOT IN ('precedence', 'precedence_none') ORDER BY row").fetchall()
-  lines = [f"- {r['id']} [{r['kind']}{', ' + r['work_item'] if r['work_item'] else ''}] {(r['wording'] or '')[:160]}"
-           + (f" ({r['source_document']} {r['source_page']})" if r["source_document"] else "")
-           for r in rows if r["work_item"] in wanted or r["id"] in names or r["kind"] in kinds or not r["work_item"]]
+  lines = item_records(memory, item)
 
   # 2. Open errors, carried over from earlier stretches.
   errors = [f"- {r['tool']}: {r['message'][:200]}" for r in memory.conn.execute(
@@ -278,6 +270,20 @@ def work_brief(memory: Memory, item: PlanItem, phase: str, cap: int, notice: str
                      gaps=("\n\n# Known gaps (items this one waits for stopped before they were done: work from what "
                            "is recorded, and state these as assumptions in the report)\n" + "\n".join(gaps))
                      if gaps else "")
+
+
+def item_records(memory: Memory, item: PlanItem) -> list[str]:
+  """The records an item needs, one line each: those of its work items and served parts, those its inputs name (by
+  id or by kind), and the task-wide ones (no work item)."""
+  wanted = {s.strip() for s in [item.work_item, *item.serves] if str(s).strip()}
+  names = [str(i).strip() for i in item.inputs]
+  kinds = [n.lower().rstrip("s").replace(" ", "_") for n in names]
+  rows = memory.conn.execute(
+      "SELECT id, kind, work_item, wording, source_document, source_page FROM records WHERE current = 1 "
+      "AND kind NOT IN ('precedence', 'precedence_none') ORDER BY row").fetchall()
+  return [f"- {r['id']} [{r['kind']}{', ' + r['work_item'] if r['work_item'] else ''}] {(r['wording'] or '')[:160]}"
+          + (f" ({r['source_document']} {r['source_page']})" if r["source_document"] else "")
+          for r in rows if r["work_item"] in wanted or r["id"] in names or r["kind"] in kinds or not r["work_item"]]
 
 
 def review_brief(memory: Memory, parts: list[str], spec_text: str, report: CheckReport, listing: str,

@@ -52,17 +52,19 @@ def item_from_row(row: sqlite3.Row) -> PlanItem:
                   gap=row["gap"] or "", **lists)
 
 
-def plan_order(conn: sqlite3.Connection) -> list[PlanItem]:
-  """Every plan item in the order the queue takes them: highest priority first, then the oldest."""
-  return [item_from_row(r) for r in conn.execute("SELECT * FROM plan_items ORDER BY priority DESC, seq")]
+def plan_order(conn: sqlite3.Connection, lowest_first: bool = False) -> list[PlanItem]:
+  """Every plan item in the order the queue takes them: highest priority first, then the oldest; lowest_first (the
+  plan of V6_PLAN2, where 1 comes first): lowest priority number first, then the oldest."""
+  order = "priority, seq" if lowest_first else "priority DESC, seq"
+  return [item_from_row(r) for r in conn.execute(f"SELECT * FROM plan_items ORDER BY {order}")]
 
 
 def next_plan_item(conn: sqlite3.Connection, pass_name: str | None = None,
-                   only: set[str] | None = None) -> PlanItem | None:
+                   only: set[str] | None = None, lowest_first: bool = False) -> PlanItem | None:
   """The next ready item of the plan itself (work and fix items; errors and failed requirements left out): the
   highest-priority pending or in-progress item whose dependencies are done or blocked; of one pass, and among some
-  ids, when given."""
-  items = plan_order(conn)
+  ids, when given; lowest_first for the plan of V6_PLAN2."""
+  items = plan_order(conn, lowest_first)
   settled = {i.item_id for i in items if i.status in ("done", "blocked")}
   for item in items:
     if pass_name is not None and item.pass_name != pass_name:

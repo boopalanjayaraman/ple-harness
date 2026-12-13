@@ -27,8 +27,10 @@ Decisions:
   - The tool list stays the same in every stretch (so it is cached); what a stretch does not allow is refused when
     called, with the reason: run and write in the plan step (it plans, it does not work), write in the review (it
     checks, it does not change outputs).
-  - The plan step with V6_PLAN2 on is the exception: it is offered search, read and submit_plan only (its own
-    request, so its own cache), and anything else is refused there. submit_plan is refused in every other stretch.
+  - With V6_PLAN2 on, each stage is the exception: it is offered exactly the tools its prompt lists (STAGE_TOOLS; its
+    own request, so its own cache), and anything else is refused there. submit_plan and submit_review are refused
+    outside their stage. In these stages solve's description carries its programming reference
+    (prompts/solve_reference.py), which no longer sits in the work instructions.
 """
 
 from __future__ import annotations
@@ -41,8 +43,11 @@ from typing import Any
 from ..memory import bridges
 from ..memory.entities import ActionEntry, ErrorEntry
 from ..memory.memory import Memory
+import dataclasses
+
 from . import (app, check, finish, get, list_records, look, plan, query, read, record, run, scaffold, search, solve,
-               submit_plan, write)
+               submit_plan, submit_review, write)
+from ..prompts.solve_reference import ESTIMATE_REFERENCE, SOLVE_REFERENCE
 from .entities import ToolContext, ToolOutput, ToolResult, ToolSpec
 
 CAP_TOKENS = 1500
@@ -51,6 +56,14 @@ PREVIEW_LINES = 20
 HARNESS_TOOLS = (run, read, search, get, list_records, query, look, write, scaffold, record, plan, check, finish, solve)
 COMPUTE_TOOLS = ("solve",)   # offered only with the computation runtime on (PRD-10)
 PLAN2_TOOLS = (search, read, submit_plan)   # the plan step's tools with V6_PLAN2 on, and nothing else there
+# Each stage's tools with V6_PLAN2 on, as its prompt lists them (Stage prompts (draft), "Tools in this step").
+STAGE_TOOLS = {"plan2": PLAN2_TOOLS,
+               "work2": (search, read, get, list_records, query, record, solve, run, write, scaffold, check, plan),
+               "review2": (search, read, get, list_records, query, run, solve, check, submit_review),
+               "final2": (read, run, write, check, finish),
+               "replan2": (plan, search, read),
+               "precedence2": (search, read, record)}
+OWN_STAGE = {"submit_plan": "plan2", "submit_review": "review2"}   # tools that belong to one stage only
 REFUSED = "not allowed in this stretch"   # a refusal is answered, but opens no error: nothing failed
 NOT_IN = {"plan": {"run": "the plan step does not run commands: make it a step of a plan item",
                    "write": "the plan step does not write files: make it a step of a plan item",
@@ -59,7 +72,7 @@ NOT_IN = {"plan": {"run": "the plan step does not run commands: make it a step o
                      "scaffold": "the review does not change outputs: add a fix item with plan instead"},
           "final": {"plan": "final assembly only assembles: write the results into the deliverable, then finish"}}
 PLAN2_ONLY = "the plan step may use search and read only, then submit_plan with the whole plan"
-SUBMIT_ELSEWHERE = "submit_plan belongs to the plan step"
+NOT_IN_STAGE = "this step's tools are: {tools}"
 
 
 class ToolLayer:
@@ -70,7 +83,7 @@ class ToolLayer:
     output_paths: where writes are allowed in the task's container; agent_mem_root: the scripts' folder there."""
     self.ctx = ToolContext(session=session, memory=memory, workspace=workspace, task_root=task_root, task_folder=task_folder or task_root,
                            output_paths=list(output_paths), agent_mem_root=agent_mem_root, settings=settings)
-    self.tools = {module.SPEC.name: module for module in (*HARNESS_TOOLS, submit_plan)}
+    self.tools = {module.SPEC.name: module for module in (*HARNESS_TOOLS, submit_plan, submit_review)}
     self.app_specs: list[ToolSpec] = []
     self.saved = 0   # artifacts saved so far, for unique names
 
@@ -85,7 +98,23 @@ class ToolLayer:
 
   def plan2_tools(self) -> list[ToolSpec]:
     """The plan step's tools with V6_PLAN2 on: search, read and submit_plan."""
-    return [m.SPEC for m in PLAN2_TOOLS]
+    return self.stage_tools("plan2")
+
+  def stage_tools(self, stage: str) -> list[ToolSpec]:
+    """One stage's tools with V6_PLAN2 on, in its prompt's order; solve with its programming reference (and the
+    estimate's with V6_ESTIMATE), and only with the computation runtime on."""
+    settings = self.ctx.settings
+    compute = settings is not None and settings.compute
+    specs = []
+    for module in STAGE_TOOLS[stage]:
+      if module is solve and not compute:
+        continue
+      if module is solve:
+        reference = SOLVE_REFERENCE + ("\n" + ESTIMATE_REFERENCE if settings.estimate else "")
+        specs.append(dataclasses.replace(solve.SPEC, description=f"{solve.SPEC.description}\n{reference}"))
+      else:
+        specs.append(module.SPEC)
+    return specs
 
   def register_app_tools(self, app_tools: list[dict[str, Any]]) -> list[ToolSpec]:
     """Adds the session's app tools under their app's name; called once, before the first call (app tools are not
@@ -171,10 +200,15 @@ class ToolLayer:
 
 def refusal(mode: str, name: str) -> str:
   """Why the stretch doesn't allow the tool, or "" when it does."""
-  if mode == "plan2":
-    return "" if name in {m.SPEC.name for m in PLAN2_TOOLS} else PLAN2_ONLY
-  if name == submit_plan.SPEC.name:
-    return SUBMIT_ELSEWHERE
+  # 1. A stage (V6_PLAN2): only the tools its prompt lists.
+  if mode in STAGE_TOOLS:
+    names = [m.SPEC.name for m in STAGE_TOOLS[mode]]
+    if name in names:
+      return ""
+    return PLAN2_ONLY if mode == "plan2" else NOT_IN_STAGE.format(tools=", ".join(names))
+  # 2. A tool that belongs to one stage, elsewhere; then the old steps' refusals.
+  if name in OWN_STAGE:
+    return f"{name} belongs to the {OWN_STAGE[name].rstrip('2')} step"
   return NOT_IN.get(mode, {}).get(name, "")
 
 

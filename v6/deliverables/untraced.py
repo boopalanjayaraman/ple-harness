@@ -161,3 +161,34 @@ async def template_values(output: OutputSpec, session: Any, workspace: str) -> d
     return {}
   return {(s.title, c.coordinate): c.value for s in book.worksheets for row in s.iter_rows() for c in row
           if c.value is not None}
+
+
+async def results_not_in(spec: DeliverableSpec, memory: Memory, session: Any) -> list[str]:
+  """The calculations whose number appears nowhere in the deliverable's workbooks and CSVs, one line each (final
+  assembly's brief with V6_PLAN2). When no workbook or CSV can be read (a zip, for now), every calculation is listed,
+  with a note that code couldn't compare."""
+  # 1. Every number in the readable workbooks and CSVs.
+  numbers: list[float] = []
+  readable = False
+  for output in spec.outputs:
+    if output.format not in ("xlsx", "xlsm", "csv"):
+      continue
+    try:
+      data = await session.read_file(output.name)
+      cells = csv_numbers(data, set()) if output.format == "csv" else workbook_numbers(data, {}, set(), set())
+    except Exception:  # pylint: disable=broad-except
+      continue
+    readable = True
+    numbers += [value for _, value, _ in cells]
+
+  # 2. Each calculation's result, unless the deliverable holds it.
+  lines = []
+  for record_id, work_item, wording, fields in memory.conn.execute(
+      "SELECT id, work_item, wording, fields FROM records WHERE kind = 'calculation' AND current = 1 ORDER BY row"):
+    values = [float(v.replace(",", "")) for v in NUMBER.findall(str(json.loads(fields or "{}").get("result", "")))]
+    if readable and values and all(traced(v, numbers) for v in values):
+      continue
+    lines.append(f"- {record_id} [{work_item or 'task'}] {(wording or '')[:160]}")
+  if lines and not readable:
+    lines.insert(0, "(code couldn't read the deliverable's numbers; check each of these)")
+  return lines

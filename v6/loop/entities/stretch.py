@@ -25,3 +25,9 @@ class Stretch:
   brief: str                      # the stretch's first message: what this stretch must do, with what it needs
   max_calls: int                  # the stretch's own call cap
   item_id: str = ""               # the plan item it works on (work mode)
+  # V6_PLAN2: the backstop's count of calls with no progress, its last progress mark and whether it was sent; and
+  # whether the review was told money or time is short.
+  still: int = 0
+  mark: tuple | None = None
+  backstop_sent: bool = False
+  told_short: bool = False

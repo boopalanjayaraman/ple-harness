@@ -26,11 +26,20 @@
 | memory_schema.py | MEMORY_SCHEMA | after the plan, work and review instructions | memory/schema.py |
 | record_fields.py | RECORD_FIELDS | after the memory schema | memory/record_fields.py |
 | resolve.py | RESOLVE | the cited-names resolve call's instructions (PRD-11 item 13) | loop/resolve.py |
+| stage_shared.py | ROLE, ENGINEERING_RULES | filled into the stage prompts below ({ROLE}, {ENGINEERING RULES}) | instructions.py |
+| stage_work.py | WORK2 | work and fix items' instructions (V6_PLAN2 on) | instructions.py |
+| stage_review.py | REVIEW2 | the review's instructions (V6_PLAN2 on) | instructions.py |
+| stage_final.py | FINAL2 | final assembly's instructions (V6_PLAN2 on) | instructions.py |
+| stage_replan.py | REPLAN2 | the re-plan's instructions (V6_PLAN2 on) | instructions.py |
+| stage_precedence.py | PRECEDENCE2 | the precedence item I0's instructions (V6_PLAN2 on) | instructions.py |
+| stage_extract.py | EXTRACT | the extraction step's instructions (PRD-16; not wired in yet) | - |
+| solve_reference.py | SOLVE_REFERENCE, ESTIMATE_REFERENCE | in solve's tool description (V6_PLAN2 on; the second with V6_ESTIMATE) | tools/layer.py |
 
 Notes for reading them:
   - COMMON, PLAN, WORK, REVIEW, COMPUTE and ESTIMATE pass through str.format: "{{" and "}}" are single braces, and
     {scripts}, {helper} and {root} become the scripts' folder, helper and root in the task's container.
-  - PLAN2 is sent exactly as written (no str.format).
+  - PLAN2 is sent exactly as written (no str.format). The stage prompts (stage_*.py) are filled by plain
+    replacement: {ROLE}, {ENGINEERING RULES} and {scripts}; their JSON braces stay as written.
   - With V6_PLAN2 on, the plan step's request carries PLAN2 alone, then the plan brief (loop/briefs.py), with the
     search, read and submit_plan tools.
   - Not here: the briefs that open each stretch (loop/briefs.py, user messages) and the tools' one-line

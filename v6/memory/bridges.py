@@ -58,7 +58,12 @@ async def collect_outbox(memory: Memory, session: Any, root: str = ROOT) -> list
     # 2. Each one as a record, with the same checks as the record tool.
     try:
       entry = json.loads((await session.read_file(path)).decode("utf-8", "replace"))
-      results.append(memory.add_record(record_from_outbox(entry)))
+      if getattr(memory, "solve_only", False) and entry.get("kind") == "calculation":
+        # V6_PLAN2: solve is the only way to calculate; a script's calculation isn't recorded (its facts still are).
+        results.append(RecordResult(accepted=False, reason=f"{name}: calculations are recorded by solve only; run is "
+                                    "for files"))
+      else:
+        results.append(memory.add_record(record_from_outbox(entry)))
     except (ValueError, TypeError, KeyError) as exc:
       results.append(RecordResult(accepted=False, reason=f"{name}: unreadable outbox entry ({exc})"))
 

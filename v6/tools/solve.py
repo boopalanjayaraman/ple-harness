@@ -63,6 +63,8 @@ VALUE_FIELD = {"fact": "value", "requirement": "value", "calculation": "result"}
 async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
   if ctx.settings is None or not ctx.settings.compute:
     return ToolOutput(text="", ok=False, error="solve is not available in this run", error_key="solve")
+  if ctx.mode == "review2" and args.get("outputs"):
+    return ToolOutput(text="", ok=False, error="the review changes nothing: recompute without outputs", error_key="solve")
   # 1. The call, kept by its script's hash so it can be re-run.
   call = {"purpose": str(args.get("purpose", "")), "work_item": str(args.get("work_item") or ""),
           "inputs": [str(i) for i in args.get("inputs") or []], "files": [str(f) for f in args.get("files") or []],

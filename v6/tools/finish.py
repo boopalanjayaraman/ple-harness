@@ -45,7 +45,7 @@ async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
 
   # 2. Work: only a built deliverable with a clean check is handed in; final assembly hands in what there is.
   report = await check(await load_spec(ctx.memory, ctx.session, ctx.workspace), ctx.session, ctx.memory)
-  if ctx.mode == "final":
+  if ctx.mode in ("final", "final2"):
     blocking = [p for p in report.problems if p.blocking]
     return ToolOutput(text=f"finish accepted: handed in with {len(blocking)} check problems", finished=True,
                       final_message=message, error_key="finish")

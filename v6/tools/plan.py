@@ -25,6 +25,10 @@ Decisions:
     writes it).
   - In a work stretch, every change runs the plan check again and its problems come back as a note, not a failure:
     the model is told, and the work goes on.
+  - With V6_PLAN2 (stages work2 and replan2): no passes and no caps; an item added without a priority gets 2 (a work
+    item's, in the plan prompt's order). Done means changed (run18 fix 4): an item can be marked done only when, since
+    it started, it changed a file it writes or added records it writes (loop/item_progress.py); otherwise it stays in
+    progress and the model is told why. The old plan check isn't run.
 """
 
 from __future__ import annotations
@@ -35,6 +39,7 @@ from .entities import ToolContext, ToolOutput, ToolSpec
 
 from ..deliverables.blank_parts import blank_parts
 from ..deliverables.spec import load_spec
+from ..loop.item_progress import target_names, what_changed
 from ..loop.plan_check import FINAL_MESSAGE, check_plan, deliverable_parts, serves_part
 from ..memory.entities import PlanChange
 
@@ -59,6 +64,8 @@ async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
   fields = dict(args.get("fields") or {})
   fields.pop("pass_name", None)
   fields.pop("calls_used", None)
+  if ctx.mode in ("work2", "replan2"):
+    return await run_stage(ctx, args, fields)
   if args["action"] == "add":
     fields["pass_name"] = ctx.pass_name if ctx.pass_name == "draft" and ctx.mode != "review" else ""
   if ctx.mode == "review" and args["action"] == "add":
@@ -84,6 +91,31 @@ async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
     if not report.ok:
       text += "\nplan check: " + "; ".join(report.problems[:5])
   return ToolOutput(text=text, error_key="plan")   # a good plan call closes an earlier refused one
+
+
+async def run_stage(ctx: ToolContext, args: dict[str, Any], fields: dict[str, Any]) -> ToolOutput:
+  """The plan tool in the stages of V6_PLAN2: no passes or caps; done only when the item changed what it writes."""
+  # 1. Added: no pass, no cap, priority 2 unless given.
+  fields.pop("cap", None)
+  if args["action"] == "add":
+    fields.setdefault("priority", 2)
+    fields.setdefault("kind", "work")
+
+  # 2. Done only when it changed a file it writes, or added records it writes, since it started.
+  item_id = str(args.get("id") or "")
+  refused = ""
+  if args["action"] == "update" and fields.get("status") == "done":
+    item, start = ctx.memory.plan_item(item_id), ctx.item_starts.get(item_id)
+    changed = await what_changed(ctx.memory, ctx.session, ctx.output_paths[0], item, start) if item and start else []
+    if not changed:
+      refused = (f"not marked done: since {item_id} started, nothing it writes ({target_names(item) if item else '-'}) "
+                 "has changed. Write its results into the deliverable (or record what it produces), then mark it "
+                 "done with the report." if start else f"not marked done: {item_id} hasn't been started")
+      fields.update(status="in progress")
+      fields.pop("note", None)
+  item = ctx.memory.plan(PlanChange(action=str(args["action"]), item_id=item_id, fields=fields))
+  text = f"{item.item_id} [{item.kind}, {item.status}, priority {item.priority}] {item.text}"
+  return ToolOutput(text=text + (f"\n{refused}" if refused else ""), error_key="plan")
 
 
 async def blank_served(ctx: ToolContext, item_id: str) -> list[str]:

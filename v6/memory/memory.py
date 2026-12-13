@@ -75,6 +75,8 @@ class Memory:
     self.fts = fts   # whether FTS5 is available; else search scans
     self.compute = False   # the computation runtime is on (PRD-10, V6_COMPUTE): calculations checked and tested
     self.estimate = False  # the estimate engine is on (PRD-15, V6_ESTIMATE): check checks the estimate's records
+    self.solve_only = False  # V6_PLAN2: calculations come from solve only (record and the scripts' outbox refuse them),
+                             # and only governing documents need a rank (the precedence prompt)
 
   @classmethod
   def open(cls, folder: str) -> Memory:
@@ -251,8 +253,10 @@ class Memory:
     if isinstance(record, Precedence):
       if record.status not in PRECEDENCE_STATUSES:
         return f"status must be one of {', '.join(PRECEDENCE_STATUSES)}"
-      if record.status in ("governing", "current") and not (isinstance(record.rank, int) and record.rank >= 1):
-        return "a governing or current document needs a rank (1 = highest)"
+      # With the stage prompts (V6_PLAN2) only governing documents are ranked, as the precedence prompt says.
+      ranked = ("governing",) if self.solve_only else ("governing", "current")
+      if record.status in ranked and not (isinstance(record.rank, int) and record.rank >= 1):
+        return f"a {' or '.join(ranked)} document needs a rank (1 = highest)"
       doc_id, reason = find_document(self.conn, record.document)
       if doc_id is None:
         return reason
@@ -546,10 +550,11 @@ class Memory:
     """The whole plan, in the order the queue takes it."""
     return plan_order(self.conn)
 
-  def next_plan_item(self, pass_name: str | None = None, only: set[str] | None = None) -> PlanItem | None:
+  def next_plan_item(self, pass_name: str | None = None, only: set[str] | None = None,
+                     lowest_first: bool = False) -> PlanItem | None:
     """The next work or fix item to run (the loop's choice of what to work on): of one pass, and among some ids,
-    when given."""
-    return next_plan_item(self.conn, pass_name, only)
+    when given; lowest_first: priority 1 first (the plan of V6_PLAN2)."""
+    return next_plan_item(self.conn, pass_name, only, lowest_first)
 
   def plan_item(self, item_id: str) -> PlanItem | None:
     row = self.conn.execute("SELECT * FROM plan_items WHERE id = ?", (item_id,)).fetchone()

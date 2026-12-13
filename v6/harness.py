@@ -86,7 +86,7 @@ from .deliverables.package import package
 from .deliverables.register import write_register
 from .deliverables.scaffold import scaffold
 from .deliverables.spec import load_spec
-from .deliverables.untraced import untraced_numbers
+from .deliverables.untraced import results_not_in, untraced_numbers
 from .entities import LoopSettings, ModelRequest, NoAnswer
 from .instructions import instructions
 from .intake.entities import IntakeSettings
@@ -100,7 +100,10 @@ from .loop.budget import Budget
 from .loop.entities import Gap, Stretch, Version
 from .loop.gaps import close_gone, closed_gaps, code_gaps, gap_items, rank_gaps
 from .loop.plan_check import check_plan, deliverable_parts, drafted_work_item
+from .loop.item_progress import item_start, progress_mark
 from .loop.plan2_check import check_plan2
+from .loop.plan2_shape import SEEDED
+from .loop.stage_briefs import final2_brief, precedence2_brief, replan2_brief, review2_brief, work2_brief
 from .loop import resolve
 from .loop.versions import best_version, restore_version, save_version
 from .memory.bridges import install_helper
@@ -123,6 +126,18 @@ CONTENT_SWITCH = os.path.join(V6, "dev_trace.json")   # git-ignored: only a dev 
 MAX_NUDGES = 3
 SEND_BACK_CALLS = 3   # the calls the plan step gets to fix its plan after the check sends it back
 NUDGE = "Continue with the tools on this item. When its criteria are met, update it to done with plan."
+# The stages of V6_PLAN2: no per-item or per-review call caps (only the run's money and time), the backstop after
+# BACKSTOP_CALLS calls on an item with no new record and no change in the output folder, and the messages code sends.
+UNCAPPED = 10**6
+BACKSTOP_CALLS = 3
+STAGES = ("work2", "review2", "final2", "replan2", "precedence2")
+NUDGE2 = ("Continue the item with the tools. When each done_when is confirmed, update it to done (plan action=update) "
+          "with the report; if it can't be done, mark it blocked with what is missing.")
+BACKSTOP = ("This item has made no progress in its last {calls} calls: no new record and no change in the output. "
+            "Mark it blocked (plan action=update) with what is missing and the assumption the work would use, and the "
+            "run moves on to the next item.")
+REVIEW_NUDGE = "Call submit_review with the verdict, the gaps and what you checked."
+REVIEW_SHORT = "Money or time is running short: call submit_review now with what you have found so far."
 MINIMAL_DRAFT = ("Pass 1's ceiling is reached: give this work item a minimal draft now (quick values written into "
                  "the deliverable), then mark the item done; improvement rounds refine it.")
 REQUIREMENTS_AFTER = 8          # work calls with no requirement recorded before the requirements item is raised
@@ -177,6 +192,9 @@ class Run:
     self.names_sent: set[str] = set()   # cited names already sent to the model to resolve (once each)
     self.reruns_tried: set[tuple[str, int]] = set()   # stale solve results re-run, by calculation and input change
     self.requirements_raised = False
+    self.seen_gaps: set[str] = set()   # V6_PLAN2: every review gap so far, by where, kind and work item
+    self.open_gaps: list[str] = []     # V6_PLAN2: gaps that came back after their fix, for final assembly
+    self.fix_count = 0                 # V6_PLAN2: fix items made from review gaps (F1, F2, ...)
 
   async def go(self) -> str:
     """Start, plan, draft, improve in rounds, assemble, hand in; the same end on every way out."""
@@ -187,10 +205,15 @@ class Run:
         # A dev run of the plan step alone (V6_STOP_AFTER_PLAN): no work, no hand-in.
         self.outcome = self.outcome if self.stopped else "stopped after the plan step (V6_STOP_AFTER_PLAN)"
         return self.final_message
-      await self._pass_one()
-      await self._rounds()
-      self.outcome = self.outcome if self.stopped else (self.ending or "nothing left to work")
-      await self._hand_in_best()
+      if self.settings.plan2:
+        # The stages (V6_PLAN2): work every item, review, fix and review again; then final assembly and hand-in.
+        await self._loop2()
+        self.outcome = self.outcome if self.stopped else (self.ending or "nothing left to work")
+      else:
+        await self._pass_one()
+        await self._rounds()
+        self.outcome = self.outcome if self.stopped else (self.ending or "nothing left to work")
+        await self._hand_in_best()
       await self._final_assembly()
       await self._hand_in()
     except asyncio.CancelledError:
@@ -228,6 +251,7 @@ class Run:
     self.memory = Memory.open(settings.memory_dir)
     self.memory.compute = settings.compute   # PRD-10: calculations checked and tested against limits, only when on
     self.memory.estimate = settings.estimate # PRD-15: check checks the estimate's records, only when on
+    self.memory.solve_only = settings.plan2  # V6_PLAN2: calculations come from solve only
     report = await run_intake(session, self.memory, session.workdir, IntakeSettings(time_limit_sec=settings.intake_sec))
     await self._note(f"intake: {report.files_listed} files, {report.files_extracted} extracted, "
                      f"{len(report.failures)} not read, {report.seconds:.0f} s")
@@ -263,6 +287,11 @@ class Run:
       self.openings["plan2"] = FixedOpening(instructions=instructions("plan2", settings.task_mem_dir),
                                             task_instruction="", file_overview="", memory_schema="",
                                             tools=openai_tools(self.layer.plan2_tools()), with_state=False)
+      # Each stage the same way: its prompt alone, its own tools, and its brief (no state.json).
+      for kind in STAGES:
+        self.openings[kind] = FixedOpening(instructions=instructions(kind, settings.task_mem_dir), task_instruction="",
+                                           file_overview="", memory_schema="",
+                                           tools=openai_tools(self.layer.stage_tools(kind)), with_state=False)
 
   # ------------------------------------------------------------------------------------------ plan step
   async def _plan_step(self) -> None:
@@ -333,6 +362,163 @@ class Run:
     if report.ok and not self.stopped and not self.settings.stop_after_plan:
       built = await scaffold(await self._spec(), self.session, self.memory)
       await self._note(f"scaffold: {len(built.written)} written, {len(built.left)} left")
+
+  # ------------------------------------------------------------------------------------------ stages (V6_PLAN2)
+  async def _loop2(self) -> None:
+    """Work every item, then a review; its gaps become fix items, worked, and reviewed again. It ends when a review
+    passes, when a review's gaps all came back after their fix (they go to final assembly as open items), or when
+    money or time runs out (Stage prompts (draft), Dec 13)."""
+    while not self.stopped:
+      # 1. Every item that can start, one at a time.
+      await self._work_items2()
+      reason = self._new_work_stop()
+      if self.stopped or reason:
+        self.ending = self.ending or reason
+        return
+
+      # 2. The review; its verdict decides.
+      review = await self._review2()
+      if self.stopped or self._new_work_stop():
+        self.ending = self.ending or self._new_work_stop()
+        return
+      if review is None:
+        self.ending = "the review submitted nothing"
+        return
+      if review.verdict == "pass":
+        self.ending = "the review passed"
+        return
+
+      # 3. Its new gaps become fix items; gaps that came back go to final assembly as open items.
+      if not self._fix_items2(review):
+        self.ending = "the review's gaps came back after their fixes"
+        return
+
+  async def _work_items2(self) -> None:
+    """The plan's items, priority 1 first, until none can start or money or time runs out; one re-plan when items
+    remain that can't start (D-48)."""
+    while not self.stopped:
+      if self._new_work_stop():
+        return
+      item = self.memory.next_plan_item(lowest_first=True)
+      if item is None:
+        waiting = [i for i in self.memory.plan_items() if i.kind in ("work", "fix")
+                   and i.status in ("pending", "in progress")]
+        if waiting and not self.replanned:
+          await self._replan2()
+          continue
+        return
+      await (self._precedence2(item) if item.item_id == SEEDED else self._work_item2(item))
+
+  async def _work_item2(self, item: PlanItem) -> None:
+    """One item, with no call cap: done when its prompt's report is in and it changed what it writes; blocked by the
+    model (or after it stopped without finishing); back to pending when money or time stopped it."""
+    # 1. Started: in progress, and where it starts (for the done rule).
+    self.memory.plan_update(item.item_id, {"status": "in progress", "step": self.calls + 1})
+    self.layer.ctx.item_starts[item.item_id] = await item_start(self.memory, self.session, self.output, item)
+
+    # 2. Its stretch: the work prompt, and its brief.
+    phase = "fix" if item.kind == "fix" else "work"
+    state = self.budget.state(self.calls)
+    brief = work2_brief(self.memory, self.memory.plan_item(item.item_id),
+                        state.usd_left if state.usd_limit else None, state.minutes_left)
+    stretch = Stretch(mode="work2", phase=phase, label=f"{phase} {item.item_id}: {item.text[:60]}", brief=brief,
+                      max_calls=UNCAPPED, item_id=item.item_id)
+    stretch.mark = await progress_mark(self.memory, self.session, self.output)   # the backstop counts from here
+    reason = await self._stretch(stretch, [{"role": "user", "content": brief}],
+                                 ContextBuilder(limit_tokens=self.settings.context_limit),
+                                 lambda: not self._new_work_stop())
+
+    # 3. How it ended.
+    after = self.memory.plan_item(item.item_id)
+    if after is None or after.status in ("done", "blocked"):
+      return
+    if reason in ("budget", "run limit"):
+      self.memory.plan_update(item.item_id, {"status": "pending"})
+      return
+    self.memory.plan_update(item.item_id, {"status": "blocked", "note": f"stopped: {reason}"})
+
+  async def _precedence2(self, item: PlanItem) -> None:
+    """The precedence item I0, with the precedence prompt: done when a document's standing is settled."""
+    self.memory.plan_update(item.item_id, {"status": "in progress", "step": self.calls + 1})
+    brief = precedence2_brief(self.memory, self.session.instruction)
+    stretch = Stretch(mode="precedence2", phase="precedence", label="precedence I0", brief=brief, max_calls=UNCAPPED,
+                      item_id=item.item_id)
+    await self._stretch(stretch, [{"role": "user", "content": brief}],
+                        ContextBuilder(limit_tokens=self.settings.context_limit), lambda: not self._new_work_stop())
+    if self.memory.plan_item(item.item_id).status in ("done", "blocked"):
+      return
+    settled = self.memory.precedence_settled()
+    self.memory.plan_update(item.item_id, {"status": "done" if settled else "blocked",
+                                           "note": self.last_text[:600] if settled else
+                                           "no document's standing was recorded"})
+
+  async def _review2(self) -> Any:
+    """The review, with the review prompt and no call cap: what it submitted, or None."""
+    # 1. Its brief: the instruction, the spec, the plan, the requirements, code's evidence, the files.
+    spec = await self._spec()
+    report = await check(spec, self.session, self.memory)
+    untraced = await untraced_numbers(spec, self.memory, self.session, self.settings.memory_dir)
+    brief = review2_brief(self.memory, self.session.instruction, spec, report, untraced,
+                          fact_conflicts(self.memory.conn), await self._listing())
+
+    # 2. Its stretch, until submit_review (or money or time).
+    self.layer.ctx.submitted_review = None
+    self.round_number += 1
+    stretch = Stretch(mode="review2", phase="review", label=f"review {self.round_number}", brief=brief,
+                      max_calls=UNCAPPED)
+    await self._stretch(stretch, [{"role": "user", "content": brief}],
+                        ContextBuilder(limit_tokens=self.settings.context_limit), lambda: not self._new_work_stop(),
+                        self.round_number)
+    review = self.layer.ctx.submitted_review
+    await self._note(f"review {self.round_number}: " + (f"{review.verdict}, {len(review.gaps)} gaps" if review
+                                                         else "nothing submitted"))
+    return review
+
+  def _fix_items2(self, review: Any) -> int:
+    """Each new gap as a fix item (F1, F2, ...); a gap that came back after its fix is an open item instead. Gives
+    back how many fix items were added."""
+    added = 0
+    for gap in review.gaps:
+      # 1. A gap is the same when its place, kind and work item are.
+      key = "|".join(" ".join(str(v).lower().split()) for v in (gap.where, gap.kind, gap.work_item))
+      if key in self.seen_gaps:
+        self.open_gaps.append(f"- {gap.where}: {gap.problem} (came back after its fix)")
+        continue
+      self.seen_gaps.add(key)
+
+      # 2. Its fix item: what correct looks like is its done_when; the evidence goes with the gap.
+      self.fix_count += 1
+      shared = gap.work_item.lower() in ("", "shared")
+      self.memory.add_plan_item(f"F{self.fix_count}", {
+          "text": gap.problem, "kind": "fix", "priority": 2, "work_item": "" if shared else gap.work_item,
+          "outputs": [gap.where], "serves": [gap.where] + ([] if shared else [gap.work_item]), "criteria": [gap.fix],
+          "round": self.round_number, "gap": f"{gap.kind}: {gap.problem} | evidence: {gap.evidence} | fix: {gap.fix}"})
+      added += 1
+    return added
+
+  async def _replan2(self) -> None:
+    """The one re-plan (D-48), with the re-plan prompt: the plan, what each item waits for, the blocked reasons."""
+    self.replanned = True
+    brief = replan2_brief(self.memory)
+    stretch = Stretch(mode="replan2", phase="replan", label="re-plan", brief=brief, max_calls=self.settings.plan_calls)
+    await self._stretch(stretch, [{"role": "user", "content": brief}],
+                        ContextBuilder(limit_tokens=self.settings.context_limit), lambda: not self._new_work_stop())
+    await self._log_plan("re-plan")
+
+  async def _backstop(self, conversation: list[dict[str, Any]], stretch: Stretch) -> None:
+    """After BACKSTOP_CALLS calls on an item with no new record and no change in the output folder, one message
+    asking the model to mark it blocked and move on."""
+    mark = await progress_mark(self.memory, self.session, self.output)
+    stretch.still = stretch.still + 1 if mark == stretch.mark else 0
+    stretch.mark = mark
+    if stretch.still >= BACKSTOP_CALLS and not stretch.backstop_sent:
+      stretch.backstop_sent = True
+      self._remember(conversation, {"role": "user", "content": BACKSTOP.format(calls=BACKSTOP_CALLS)})
+
+  def _short(self) -> bool:
+    """Money or time is short: less than three calls' money, or ten minutes, left for new work."""
+    state = self.budget.state(self.calls)
+    return bool(state.usd_limit and state.usd_left < 3 * self.budget.call_usd(self.calls)) or state.minutes_left < 10
 
   # ------------------------------------------------------------------------------------------ pass 1
   async def _pass_one(self) -> None:
@@ -522,12 +708,20 @@ class Run:
       # 1. Its brief: the deliverable as it is, the results recorded, what was never done.
       spec = await self._spec()
       report = await check(spec, self.session, self.memory)
-      brief = final_brief(self.memory, self.settings.final_calls, await self._listing(), report,
-                          await blank_parts(spec, self.session))
+      blank = await blank_parts(spec, self.session)
+      if self.settings.plan2:
+        # The final-assembly prompt's brief: open gaps (came back, or fix items not done) and blocked items included.
+        unfinished = [f"- {i.item_id}: {i.text[:160]} ({i.status})" for i in self.memory.plan_items()
+                      if i.kind == "fix" and i.status != "done"]
+        brief = final2_brief(self.memory, await self._listing(), report, blank,
+                             await results_not_in(spec, self.memory, self.session), self.open_gaps + unfinished,
+                             self.settings.final_calls)
+      else:
+        brief = final_brief(self.memory, self.settings.final_calls, await self._listing(), report, blank)
 
       # 2. Its stretch, in final mode (no plan changes; finish always accepted).
-      stretch = Stretch(mode="final", phase="final assembly", label="final assembly", brief=brief,
-                        max_calls=self.settings.final_calls)
+      stretch = Stretch(mode="final2" if self.settings.plan2 else "final", phase="final assembly",
+                        label="final assembly", brief=brief, max_calls=self.settings.final_calls)
       reason = await self._stretch(stretch, [{"role": "user", "content": brief}],
                                    ContextBuilder(limit_tokens=self.settings.context_limit),
                                    lambda: not self.budget.final_stop(), self.round_number)
@@ -538,7 +732,7 @@ class Run:
     if not finished:
       result = await write_fallback_section(await self._spec(), self.memory, self.session)
       message = "\n\n".join(t for t in (self.last_text.strip(), result.section) if t)
-      self.layer.set_stretch("final", self.round_number, self.pass_name)
+      self.layer.set_stretch("final2" if self.settings.plan2 else "final", self.round_number, self.pass_name)
       done = await self.layer.call("finish", {"final_message": message}, self.calls, "code")
       self.final_message = done.final_message or message
       await self._log_budget("fallback", note=f"section written to {result.file or 'the final message'}; finish "
@@ -575,23 +769,29 @@ class Run:
       self._remember(conversation, reply.message)
       builder.observe(reply.input_tokens)
       self.last_text = reply.text or self.last_text
-      if stretch.mode == "work":
+      if stretch.mode in ("work", "work2"):
         self.work_calls += 1
 
       # 3. No tool calls: the plan step and the review are done; work gets a nudge, at most three in a row.
       if not reply.tool_calls:
-        if stretch.mode in ("plan", "plan2", "review"):
+        if stretch.mode in ("plan", "plan2", "review", "precedence2", "replan2"):
           return "answered"
         nudges += 1
         if nudges >= MAX_NUDGES:
           return "the model stopped without finishing the item"
-        self._remember(conversation, {"role": "user", "content": NUDGE})
+        nudge = {"work2": NUDGE2, "review2": REVIEW_NUDGE}.get(stretch.mode, NUDGE)
+        self._remember(conversation, {"role": "user", "content": nudge})
         continue
       nudges = 0
 
       # 4. Its tool calls, then a checkpoint; finish, or the item done or blocked, ends the stretch.
       if await self._run_tools(conversation, reply, call_id):
         return "finished"
+      if stretch.mode == "work2":
+        await self._backstop(conversation, stretch)
+      if stretch.mode == "review2" and not stretch.told_short and self._short():
+        stretch.told_short = True
+        self._remember(conversation, {"role": "user", "content": REVIEW_SHORT})
       if stretch.mode == "work" and self._raise_requirements(conversation, stretch):
         return "requirements raised"
       self.memory.save_checkpoint({"calls": self.calls, "stretch": stretch.label, "messages": "messages.jsonl"})
@@ -717,7 +917,7 @@ class Run:
     await self._findings_if_changed()
     if self.settings.compute:
       await self._rerun_stale()
-    if self.layer.ctx.mode == "work":
+    if self.layer.ctx.mode in ("work", "work2"):
       await self._resolve_cited_names()
     return finished
 

@@ -30,18 +30,33 @@ from .prompts.estimate import ESTIMATE
 from .prompts.plan import PLAN
 from .prompts.plan2 import PLAN2
 from .prompts.review import REVIEW
+from .prompts.stage_final import FINAL2
+from .prompts.stage_precedence import PRECEDENCE2
+from .prompts.stage_replan import REPLAN2
+from .prompts.stage_review import REVIEW2
+from .prompts.stage_shared import ENGINEERING_RULES, ROLE
+from .prompts.stage_work import WORK2
 from .prompts.work import WORK
 
 # Each step kind's text: the common opening, then that step's own (the texts are in prompts/, to be read together).
 TEXTS = {"plan": COMMON + PLAN, "work": COMMON + WORK, "review": COMMON + REVIEW}
+# The stage prompts (V6_PLAN2 on), by step kind; fix items use the work prompt.
+STAGES = {"work2": WORK2, "fix2": WORK2, "review2": REVIEW2, "final2": FINAL2, "replan2": REPLAN2,
+          "precedence2": PRECEDENCE2}
 
 
 def instructions(kind: str, agent_mem_root: str, compute: bool = False, estimate: bool = False) -> str:
   """The instructions for one step kind (fix items use the work instructions); with the computation runtime on, the
   work instructions add how to calculate (PRD-10, about 700 tokens), and with the estimate engine on, how to price
-  (PRD-15, about 550 tokens). Kind "plan2" (V6_PLAN2 on) is Boopalan's plan prompt, sent exactly as written."""
+  (PRD-15, about 550 tokens). Kind "plan2" (V6_PLAN2 on) is Boopalan's plan prompt, sent exactly as written; the
+  stage kinds (work2, fix2, review2, final2, replan2, precedence2) are the stage prompts, with the role, the engineering
+  rules and the scripts' folder filled in."""
   if kind == "plan2":
     return PLAN2
+  if kind in STAGES:
+    # Filled by plain replacement, never str.format: the prompts hold JSON braces.
+    return (STAGES[kind].replace("{ROLE}", ROLE).replace("{ENGINEERING RULES}", ENGINEERING_RULES)
+            .replace("{scripts}", f"{agent_mem_root}/scripts"))
   working = kind in ("work", "fix")
   text = (TEXTS["work" if kind == "fix" else kind] + (COMPUTE if compute and working else "")
           + (ESTIMATE if estimate and working else ""))

@@ -244,6 +244,14 @@ class PrecedenceTest(unittest.TestCase):
     row = m.conn.execute("SELECT status, rank, basis FROM documents WHERE path = 'criteria/UFC_3-550-01.pdf'").fetchone()
     self.assertEqual((row["status"], row["rank"], json.loads(row["basis"])["clause"]), ("current", 2, "1.3"))
     self.assertIn("needs a rank", m.add_record(precedence("criteria/UFC_3-550-01.pdf", "governing", None)).reason)
+
+  def test_with_the_stage_prompts_a_current_document_needs_no_rank(self):
+    m = self.memory
+    self.assertIn("needs a rank", m.add_record(precedence("criteria/UFC_3-550-01.pdf", "current", None)).reason)
+    m.solve_only = True                                        # V6_PLAN2: only governing documents are ranked
+    self.assertTrue(m.add_record(precedence("criteria/UFC_3-550-01.pdf", "current", None)).accepted)
+    self.assertIn("a governing document needs a rank",
+                  m.add_record(precedence("criteria/UFC_3-550-01.pdf", "governing", None)).reason)
     self.assertIn("quote not found", m.add_record(precedence("criteria/UFC_3-550-01.pdf", "current", 2, "nope")).reason)
     self.assertIn("status must be", m.add_record(precedence("criteria/UFC_3-550-01.pdf", "best", 1)).reason)
 

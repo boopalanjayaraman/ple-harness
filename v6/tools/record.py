@@ -82,6 +82,10 @@ async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
     return ToolOutput(text=f"deliverable recorded: {entry.name}", error_key="record")
   if kind not in KINDS:
     return ToolOutput(text="", ok=False, error=f"unknown kind {kind}", error_key="record")
+  if kind == "calculation" and getattr(ctx.memory, "solve_only", False):
+    # V6_PLAN2: solve is the only way to calculate, and it records each result itself.
+    return ToolOutput(text="", ok=False, error="calculations are recorded by solve only: calculate with solve",
+                      error_key="record")
 
   # 2. A record: added, or a new version of an existing one.
   confirmed = bool(args.get("confirm"))
