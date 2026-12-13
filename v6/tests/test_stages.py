@@ -267,6 +267,30 @@ class RunTest(unittest.TestCase):
     refused = json.dumps(reader.rebuild_request(contents, contents.calls[5].call_id))
     self.assertIn("not marked done: since I1 started, nothing it writes (report.md > summary) has changed", refused)
 
+  def test_after_the_re_plan_an_item_still_waiting_on_a_blocked_one_starts_with_its_gaps(self):
+    plan = copy.deepcopy(PLAN)
+    plan["items"].append({"id": "I2", "title": "Write the appendix", "work_item": "W01", "priority": 2,
+                          "depends_on": ["I1"], "applies": [], "steps": [{"tool": "write", "does": "the appendix"}],
+                          "writes": ["report.md > Appendix"], "done_when": ["the appendix is written"]})
+    plan["deliverables"][0]["parts"].append("report.md > Appendix")
+    script = [call("plan", ("submit_plan", plan)), answer("plan", "plan ready"),
+              call("work", ("plan", {"action": "update", "id": "I1", "fields": {"status": "blocked",
+                                                                                "note": "no source for the summary"}})),
+              answer("replan", "nothing to change"),                    # the re-plan leaves I2 waiting
+              call("work", ("write", {"path": "output/report.md", "content": "# Appendix\nA.\n"})),
+              call("work", ("plan", {"action": "update", "id": "I2", "fields": {"status": "done", "note": "produced"}})),
+              call("review", ("submit_review", {"verdict": "pass", "gaps": [], "checked": ["all"]})),
+              call("final assembly", ("finish", {"final_message": "done"}))]
+    _, contents, task = self.run_task(script)
+    roles = [c.role for c in contents.calls]
+    self.assertIn("replan", roles)
+    self.assertLess(roles.index("replan"), len(roles) - 1 - roles[::-1].index("work"))   # I2 worked after it
+    work = [c for c in contents.calls if c.role == "work"][-1]
+    brief = json.dumps(reader.rebuild_request(contents, work.call_id))
+    self.assertIn("# Assumptions from blocked items", brief)
+    self.assertIn("I1 (Write the summary): no source for the summary", brief)
+    self.assertEqual(task.memory().plan_item("I2").status, "done")
+
   def test_the_backstop_asks_once_after_three_calls_without_progress(self):
     search = ("search", {"words": "brief"})
     script = [call("plan", ("submit_plan", PLAN)), answer("plan", "plan ready"),

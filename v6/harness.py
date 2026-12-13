@@ -410,7 +410,8 @@ class Run:
 
   async def _work_items2(self) -> None:
     """The plan's items, priority 1 first, until none can start or money or time runs out; one re-plan when items
-    remain that can't start (D-48)."""
+    remain that can't start (D-48). After the re-plan, an item still waiting on a blocked one starts anyway, with the
+    blocked item's gaps as stated assumptions, as D-47 did (D-93's fallback, Dec 14)."""
     while not self.stopped:
       if self._new_work_stop():
         return
@@ -422,7 +423,10 @@ class Run:
         if waiting and not self.replanned:
           await self._replan2()
           continue
-        return
+        # D-93's fallback: after the re-plan, a blocked dependency no longer holds (its gaps go into the brief).
+        item = self.memory.next_plan_item(lowest_first=True) if waiting else None
+        if item is None:
+          return
       await self._work_item2(item)
 
   async def _work_item2(self, item: PlanItem) -> None:

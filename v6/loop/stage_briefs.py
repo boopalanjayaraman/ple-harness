@@ -20,6 +20,8 @@ Decisions:
     work." Final assembly is told its calls left, as its prompt lists.
   - A fix item's gap is stored on the item as "kind: problem | evidence: ... | fix: ..." (code makes it from the
     review's gap) and shown as the gap it must close.
+  - An item that waits on a blocked one (it starts after the re-plan, D-93's fallback) is told the blocked items'
+    gaps, to state as assumptions; this section isn't in the prompt's list, and appears only then.
   - Lists are capped like the other briefs (capped), with a note to search, list or query for the rest.
   - Code's evidence for the review comes from code's checks: the check report (blocking problems and other notes), the
     untraced numbers, the facts that disagree, the requirements whose limits failed, and what isn't covered (governing
@@ -106,9 +108,15 @@ def work2_brief(memory: Memory, item: PlanItem, usd_left: float | None, minutes_
            f"Requirements it applies: {', '.join(map(str, item.inputs)) or 'none named'}\n"
            f"Steps:\n{numbered(item.steps)}\nParts it writes: {', '.join(map(str, item.outputs)) or '-'}\n"
            f"done_when:\n{numbered(item.criteria)}"]
-  # 2. A fix item's gap, with its evidence.
+  # 2. A fix item's gap, with its evidence; and the gaps of blocked items it waits for (D-93's fallback).
   if item.kind == "fix" and item.gap:
     parts.append("# The gap it must close\n" + item.gap)
+  blocked = [memory.plan_item(d) for d in item.depends_on]
+  blocked = [b for b in blocked if b is not None and b.status == "blocked"]
+  if blocked:
+    parts.append("# Assumptions from blocked items\nThese items, which this one waits for, are blocked. Work from what "
+                 "is recorded, and state each as an assumption in your report:\n" +
+                 "\n".join(f"- {b.item_id} ({one_line(b.text, 80)}): {one_line(b.note, 300) or 'blocked'}" for b in blocked))
   # 3. The records it needs (the requirements as their full compact list); the plan; money and time.
   parts.append("# Records it needs\n## Requirements\n" + requirement_lines(memory) + "\n## Other records\n" +
                capped(stage_records(memory, item), RECORDS_TOKENS, "use search, list and get for more"))

@@ -11,3 +11,6 @@ v5/docs/
 
 # v6 dev-run call trace switch: never committed, so a submitted entry can never turn the trace on (v6/call_trace.py).
 v6/dev_trace.json
+
+# The free-run script of the new loop quotes a task file: kept local, never pushed (Dec 14)
+v6/replay_stages.json
