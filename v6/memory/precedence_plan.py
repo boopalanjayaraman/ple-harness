@@ -27,17 +27,19 @@ TEXT = ("Settle document precedence first: for each document that governs, is cu
         "clause that says so). If no document settles it, record kind=precedence_none with the reason.")
 
 
-def seed_precedence_item(memory: Memory) -> PlanItem:
-  """Adds the precedence item at the top of the plan (once)."""
+def seed_precedence_item(memory: Memory, item_id: str = "", priority: int = FIRST_PRIORITY) -> PlanItem:
+  """Adds the precedence item at the top of the plan (once). With V6_PLAN2 it is "I0" at priority 1, the plan
+  prompt's highest."""
   row = memory.conn.execute("SELECT id FROM plan_items WHERE text = ?", (TEXT,)).fetchone()
   if row:
     return memory.plan(PlanChange("update", row["id"], {}))
-  return memory.plan(PlanChange("add", fields={
-      "text": TEXT, "priority": FIRST_PRIORITY, "kind": "work", "serves": ["document precedence"],
+  fields = {
+      "text": TEXT, "priority": priority, "kind": "work", "serves": ["document precedence"],
       "pass_name": "draft", "cap": FIRST_CAP,
       "steps": ["search for the clause that sets the order of documents (transmittal, order of precedence, "
                 "amendments, superseded)", "read the pages found", "record kind=precedence for each document, or "
                 "kind=precedence_none with the reason"],
       "inputs": ["task files"], "outputs": ["precedence"],
       "criteria": ["every governing, current and superseded document is marked with its basis, or "
-                   "precedence_none is recorded with the reason"]}))
+                   "precedence_none is recorded with the reason"]}
+  return memory.add_plan_item(item_id, fields) if item_id else memory.plan(PlanChange("add", fields=fields))

@@ -34,17 +34,12 @@ from typing import Any
 from ..intake.overview import document_headings
 from ..memory.entities import Reference
 from ..memory.memory import Memory
+from ..prompts.resolve import RESOLVE
 
 MAX_NAMES = 60       # names per call
 HEADINGS = 3         # headings per file in the list
 
-INSTRUCTIONS = """You map document names, as engineering documents cite them, to the files of a task.
-For each cited name, choose the one file from the list that is that document (the same standard, code, specification,
-report or letter, whatever its file name), or answer "not provided" when no file is it. A different revision or
-edition of the same document still counts as that document. Never choose a file only because it is on a related
-subject.
-Answer with a JSON list and nothing else: [{"name": the cited name exactly as given, "file": the file's path exactly
-as listed, or "not provided", "reason": a few words}]."""
+INSTRUCTIONS = RESOLVE   # the text, in prompts/resolve.py
 
 
 def same(name: object) -> str:

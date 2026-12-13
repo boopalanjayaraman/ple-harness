@@ -56,6 +56,10 @@ class Budget:
     return spent / calls if calls and spent else self.settings.call_usd
 
   def final_reserve_usd(self, calls: int) -> float:
+    """Final assembly's money, kept back from new work; none when the run stops after the plan step (no final
+    assembly: on Dec 12 a $0.50 plan trial kept back $0.64 and made no call)."""
+    if getattr(self.settings, "stop_after_plan", False):
+      return 0.0
     return self.settings.final_calls * self.call_usd(calls) * FINAL_SAFETY
 
   # ------------------------------------------------------------------------------------------ time

@@ -68,12 +68,15 @@ class ContextBuilder:
             summary_md: str) -> BuiltRequest:
     """The request for the next call: messages in order, its estimated size, and the cuts made for it."""
     # 1. The fixed parts: the opening, and the state at the end.
-    instructions = f"{opening.instructions}\n\n{opening.memory_schema}"
+    #    An opening with no task instruction or file overview (the plan step with V6_PLAN2: its brief carries them)
+    #    sends no task message, and one without state sends none at the end.
+    instructions = "\n\n".join(p for p in (opening.instructions, opening.memory_schema) if p)
     packages = f"\n\n# Python packages in the task's container\n{opening.task_packages}" if opening.task_packages else ""
-    task = {"role": "user", "content": f"# The task's instruction, word for word\n{opening.task_instruction}\n\n"
-                                       f"# Task files\n{opening.file_overview}"
-                                       f"{packages}"}
-    state = {"role": "user", "content": f"# state.json\n{state_json}\n\n# summary.md\n{summary_md}"}
+    task = [{"role": "user", "content": f"# The task's instruction, word for word\n{opening.task_instruction}\n\n"
+                                        f"# Task files\n{opening.file_overview}"
+                                        f"{packages}"}] if opening.task_instruction or opening.file_overview else []
+    state = [{"role": "user", "content": f"# state.json\n{state_json}\n\n# summary.md\n{summary_md}"}] \
+        if opening.with_state else []
 
     # 2. The conversation as steps, with the stable cuts made before applied again.
     steps = split_steps(conversation)
@@ -81,7 +84,7 @@ class ContextBuilder:
     kept = steps[self.dropped_steps:]
 
     def request() -> list[dict[str, Any]]:
-      return [task] + [self._with_stubs(m) for step in kept for m in step] + [state]
+      return task + [self._with_stubs(m) for step in kept for m in step] + state
 
     def size(messages: list[dict[str, Any]]) -> int:
       return self._estimate(instructions, messages, opening.tools)

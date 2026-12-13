@@ -1,0 +1,176 @@
+[
+ {
+  "phase": "plan",
+  "tool_calls": [
+   {
+    "name": "search",
+    "arguments": {
+     "words": "deliverable"
+    }
+   },
+   {
+    "name": "submit_plan",
+    "arguments": {
+     "approach": "test model: settle precedence (I0), record the key requirements, write W01 into the note.",
+     "work_items": [
+      {
+       "id": "W01",
+       "name": "test model work item"
+      }
+     ],
+     "deliverables": [
+      {
+       "path": "output/test_model_note.md",
+       "format": "md",
+       "parts": [
+        "test_model_note.md > Summary"
+       ]
+      }
+     ],
+     "items": [
+      {
+       "id": "I1",
+       "title": "test model: record the key requirements",
+       "work_item": "shared",
+       "priority": 1,
+       "depends_on": [
+        "I0"
+       ],
+       "applies": [],
+       "steps": [
+        {
+         "tool": "search",
+         "does": "find the clauses"
+        },
+        {
+         "tool": "record",
+         "does": "save each requirement"
+        }
+       ],
+       "writes": [
+        "records: requirements"
+       ],
+       "done_when": [
+        "at least one requirement is recorded"
+       ]
+      },
+      {
+       "id": "I2",
+       "title": "test model: write W01 into the note",
+       "work_item": "W01",
+       "priority": 2,
+       "depends_on": [
+        "I1"
+       ],
+       "applies": [
+        "the recorded requirements"
+       ],
+       "steps": [
+        {
+         "tool": "write",
+         "does": "the Summary section"
+        }
+       ],
+       "writes": [
+        "test_model_note.md > Summary"
+       ],
+       "done_when": []
+      }
+     ],
+     "open_points": [
+      "none"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "phase": "plan",
+  "text": "plan ready"
+ },
+ {
+  "phase": "plan",
+  "tool_calls": [
+   {
+    "name": "submit_plan",
+    "arguments": {
+     "approach": "test model: settle precedence (I0), record the key requirements, write W01 into the note.",
+     "work_items": [
+      {
+       "id": "W01",
+       "name": "test model work item"
+      }
+     ],
+     "deliverables": [
+      {
+       "path": "output/test_model_note.md",
+       "format": "md",
+       "parts": [
+        "test_model_note.md > Summary"
+       ]
+      }
+     ],
+     "items": [
+      {
+       "id": "I1",
+       "title": "test model: record the key requirements",
+       "work_item": "shared",
+       "priority": 1,
+       "depends_on": [
+        "I0"
+       ],
+       "applies": [],
+       "steps": [
+        {
+         "tool": "search",
+         "does": "find the clauses"
+        },
+        {
+         "tool": "record",
+         "does": "save each requirement"
+        }
+       ],
+       "writes": [
+        "records: requirements"
+       ],
+       "done_when": [
+        "at least one requirement is recorded"
+       ]
+      },
+      {
+       "id": "I2",
+       "title": "test model: write W01 into the note",
+       "work_item": "W01",
+       "priority": 2,
+       "depends_on": [
+        "I1"
+       ],
+       "applies": [
+        "the recorded requirements"
+       ],
+       "steps": [
+        {
+         "tool": "write",
+         "does": "the Summary section"
+        }
+       ],
+       "writes": [
+        "test_model_note.md > Summary"
+       ],
+       "done_when": [
+        "the note has a Summary section"
+       ]
+      }
+     ],
+     "open_points": [
+      "none"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "phase": "plan",
+  "text": "plan ready"
+ }
+]

@@ -486,19 +486,9 @@ class Memory:
     """Adds, updates, reorders or blocks a plan item; gives back the item as it now is."""
     fields = dict(change.fields)
     with self.conn:
-      # 1. A new item.
+      # 1. A new item, numbered after the last one.
       if change.action == "add":
-        seq = self.conn.execute("SELECT COUNT(*) FROM plan_items").fetchone()[0] + 1
-        item_id = f"plan-{seq}"
-        self.conn.execute(
-            "INSERT INTO plan_items (id, seq, text, status, priority, work_item, note, kind, round, step, "
-            "pass_name, cap, calls_used, gap, depends_on, serves, steps, inputs, outputs, criteria) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (item_id, seq, fields.get("text", ""), fields.get("status", "pending"), int(fields.get("priority", 0)),
-             fields.get("work_item", ""), fields.get("note", ""), fields.get("kind", "work"),
-             int(fields.get("round", 0)), int(fields.get("step", 0)), fields.get("pass_name", ""),
-             int(fields.get("cap") or 0), int(fields.get("calls_used") or 0), fields.get("gap", ""),
-             *[json.dumps(as_list(fields.get(name))) for name in LIST_FIELDS]))
+        item_id = self._insert_plan_item("", fields)
       # 2. A change to an existing item.
       else:
         item_id = change.item_id
@@ -515,6 +505,34 @@ class Memory:
             self.conn.execute(f"UPDATE plan_items SET {column} = ? WHERE id = ?",
                               (json.dumps(as_list(fields[column])), item_id))
     return item_from_row(self.conn.execute("SELECT * FROM plan_items WHERE id = ?", (item_id,)).fetchone())
+
+  def add_plan_item(self, item_id: str, fields: dict[str, Any]) -> PlanItem:
+    """Adds a plan item under the id given (the plan step with V6_PLAN2: I0, I1, ... as the plan names them)."""
+    with self.conn:
+      if self.conn.execute("SELECT 1 FROM plan_items WHERE id = ?", (item_id,)).fetchone():
+        raise KeyError(f"plan item {item_id} exists already")
+      self._insert_plan_item(item_id, dict(fields))
+    return item_from_row(self.conn.execute("SELECT * FROM plan_items WHERE id = ?", (item_id,)).fetchone())
+
+  def remove_plan_items(self, item_ids: list[str]) -> None:
+    """Removes plan items (a plan submitted again replaces the items of the one before)."""
+    with self.conn:
+      self.conn.executemany("DELETE FROM plan_items WHERE id = ?", [(i,) for i in item_ids])
+
+  def _insert_plan_item(self, item_id: str, fields: dict[str, Any]) -> str:
+    """One new plan row; its id is the one given, or plan-<seq>. Gives back the id."""
+    seq = self.conn.execute("SELECT COALESCE(MAX(seq), 0) FROM plan_items").fetchone()[0] + 1
+    item_id = item_id or f"plan-{seq}"
+    self.conn.execute(
+        "INSERT INTO plan_items (id, seq, text, status, priority, work_item, note, kind, round, step, "
+        "pass_name, cap, calls_used, gap, depends_on, serves, steps, inputs, outputs, criteria) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (item_id, seq, fields.get("text", ""), fields.get("status", "pending"), int(fields.get("priority", 0)),
+         fields.get("work_item", ""), fields.get("note", ""), fields.get("kind", "work"),
+         int(fields.get("round", 0)), int(fields.get("step", 0)), fields.get("pass_name", ""),
+         int(fields.get("cap") or 0), int(fields.get("calls_used") or 0), fields.get("gap", ""),
+         *[json.dumps(as_list(fields.get(name))) for name in LIST_FIELDS]))
+    return item_id
 
   def next_ready(self) -> PlanItem | None:
     """Open errors and failed hard requirements first, then the highest-priority ready plan item."""

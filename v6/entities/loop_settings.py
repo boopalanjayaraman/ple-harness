@@ -51,6 +51,10 @@ class LoopSettings:
   solve_wall_sec: int = 120         # ... and seconds by the clock
   solve_memory_mb: int = 1536       # ... and memory (the serve container has 4 GB)
   solve_output_chars: int = 4000    # ... and printed output kept
+  plan2: bool = False               # V6_PLAN2=1: the plan step with Boopalan's plan prompt (prompts/plan2.py), the
+                                    # submit_plan tool and its own check; off: the plan step as before
+  stop_after_plan: bool = False     # V6_STOP_AFTER_PLAN=1 (dev runs only): the run ends after the plan step, so a
+                                    # plan step can be tried with the real model without the work loop
   call_usd: float = 0.04            # V6_CALL_USD: a call's cost until the run has its own average (Dec 10: $0.036
                                     # a call, the plan step $0.043); turns pass 1's money ceiling into calls
 
@@ -66,4 +70,5 @@ class LoopSettings:
                work_stop_sec=float(env("V6_WORK_STOP_SEC") or 15300),
                run_end_sec=float(env("V6_RUN_END_SEC") or 16200), call_usd=float(env("V6_CALL_USD") or 0.04),
                compute=env("V6_COMPUTE") == "1",
-               estimate=env("V6_ESTIMATE") == "1" and env("V6_COMPUTE") == "1")
+               estimate=env("V6_ESTIMATE") == "1" and env("V6_COMPUTE") == "1",
+               plan2=env("V6_PLAN2") == "1", stop_after_plan=env("V6_STOP_AFTER_PLAN") == "1")

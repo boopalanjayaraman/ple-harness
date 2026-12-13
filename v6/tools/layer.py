@@ -27,6 +27,8 @@ Decisions:
   - The tool list stays the same in every stretch (so it is cached); what a stretch does not allow is refused when
     called, with the reason: run and write in the plan step (it plans, it does not work), write in the review (it
     checks, it does not change outputs).
+  - The plan step with V6_PLAN2 on is the exception: it is offered search, read and submit_plan only (its own
+    request, so its own cache), and anything else is refused there. submit_plan is refused in every other stretch.
 """
 
 from __future__ import annotations
@@ -39,7 +41,8 @@ from typing import Any
 from ..memory import bridges
 from ..memory.entities import ActionEntry, ErrorEntry
 from ..memory.memory import Memory
-from . import app, check, finish, get, list_records, look, plan, query, read, record, run, scaffold, search, solve, write
+from . import (app, check, finish, get, list_records, look, plan, query, read, record, run, scaffold, search, solve,
+               submit_plan, write)
 from .entities import ToolContext, ToolOutput, ToolResult, ToolSpec
 
 CAP_TOKENS = 1500
@@ -47,6 +50,7 @@ CHARS_PER_TOKEN = 4
 PREVIEW_LINES = 20
 HARNESS_TOOLS = (run, read, search, get, list_records, query, look, write, scaffold, record, plan, check, finish, solve)
 COMPUTE_TOOLS = ("solve",)   # offered only with the computation runtime on (PRD-10)
+PLAN2_TOOLS = (search, read, submit_plan)   # the plan step's tools with V6_PLAN2 on, and nothing else there
 REFUSED = "not allowed in this stretch"   # a refusal is answered, but opens no error: nothing failed
 NOT_IN = {"plan": {"run": "the plan step does not run commands: make it a step of a plan item",
                    "write": "the plan step does not write files: make it a step of a plan item",
@@ -54,6 +58,8 @@ NOT_IN = {"plan": {"run": "the plan step does not run commands: make it a step o
           "review": {"write": "the review does not change outputs: add a fix item with plan instead",
                      "scaffold": "the review does not change outputs: add a fix item with plan instead"},
           "final": {"plan": "final assembly only assembles: write the results into the deliverable, then finish"}}
+PLAN2_ONLY = "the plan step may use search and read only, then submit_plan with the whole plan"
+SUBMIT_ELSEWHERE = "submit_plan belongs to the plan step"
 
 
 class ToolLayer:
@@ -64,7 +70,7 @@ class ToolLayer:
     output_paths: where writes are allowed in the task's container; agent_mem_root: the scripts' folder there."""
     self.ctx = ToolContext(session=session, memory=memory, workspace=workspace, task_root=task_root, task_folder=task_folder or task_root,
                            output_paths=list(output_paths), agent_mem_root=agent_mem_root, settings=settings)
-    self.tools = {module.SPEC.name: module for module in HARNESS_TOOLS}
+    self.tools = {module.SPEC.name: module for module in (*HARNESS_TOOLS, submit_plan)}
     self.app_specs: list[ToolSpec] = []
     self.saved = 0   # artifacts saved so far, for unique names
 
@@ -76,6 +82,10 @@ class ToolLayer:
     """Every tool's name, one-line description and input fields, in a fixed order (solve only with the runtime on)."""
     compute = self.ctx.settings is not None and self.ctx.settings.compute
     return [m.SPEC for m in HARNESS_TOOLS if compute or m.SPEC.name not in COMPUTE_TOOLS] + self.app_specs
+
+  def plan2_tools(self) -> list[ToolSpec]:
+    """The plan step's tools with V6_PLAN2 on: search, read and submit_plan."""
+    return [m.SPEC for m in PLAN2_TOOLS]
 
   def register_app_tools(self, app_tools: list[dict[str, Any]]) -> list[ToolSpec]:
     """Adds the session's app tools under their app's name; called once, before the first call (app tools are not
@@ -91,7 +101,7 @@ class ToolLayer:
 
     # 1. Run it; any failure comes back as text.
     module = self.tools.get(name)
-    refused = NOT_IN.get(self.ctx.mode, {}).get(name)
+    refused = refusal(self.ctx.mode, name)
     if module is None:
       output = ToolOutput(text="", ok=False, error=f"there is no tool named {name}", error_key=name)
     elif refused:
@@ -157,6 +167,15 @@ class ToolLayer:
       memory.log_error(ErrorEntry(step=step, tool=name, key=output.error_key, message=output.error[:500]))
     elif output.error_key:
       memory.resolve_errors(name, output.error_key, f"succeeded at step {step}")
+
+
+def refusal(mode: str, name: str) -> str:
+  """Why the stretch doesn't allow the tool, or "" when it does."""
+  if mode == "plan2":
+    return "" if name in {m.SPEC.name for m in PLAN2_TOOLS} else PLAN2_ONLY
+  if name == submit_plan.SPEC.name:
+    return SUBMIT_ELSEWHERE
+  return NOT_IN.get(mode, {}).get(name, "")
 
 
 def openai_tools(specs: list[ToolSpec]) -> list[dict[str, Any]]:

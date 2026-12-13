@@ -25,6 +25,9 @@ Decisions:
     sibling versions) is kept apart in intake_flag, so it is never mistaken for a decision.
 """
 
+from ..prompts.memory_schema import MEMORY_SCHEMA
+
+
 TABLES = """
 CREATE TABLE IF NOT EXISTS documents (id INTEGER PRIMARY KEY, path TEXT UNIQUE, kind TEXT, size INTEGER,
   title TEXT, revision TEXT, date TEXT, status TEXT, pages INTEGER, extraction TEXT, sha256 TEXT, details TEXT,
@@ -69,18 +72,4 @@ def view_sql(view: str, kind: str) -> str:
           f"clause, quote, quote_checked, fields FROM records WHERE kind = '{kind}' AND current = 1")
 
 
-SCHEMA_TEXT = """Memory database (read-only SQL through the query tool):
-- documents(id, path, kind, size, title, revision, date, status (governing, current, superseded, unknown), rank
-  (1 = highest), basis JSON, intake_flag, pages, extraction, details JSON)
-- pages(id, document_id, location, heading, text, scanned): one row per page, sheet, section or email body
-- doc_tables(id, document_id, location, title, rows JSON, formulas JSON)
-- requirements, facts, findings, decisions, calculations, work_items, cited_names (references): current records, each
-  (id, version, work_item, status, source_document, source_page, clause, quote, quote_checked, fields JSON);
-  records(...) holds every version (current = 1 on the latest)
-- plan_items(id, kind (plan, work, review, fix), text (the goal; the approach for kind plan), status, priority,
-  depends_on JSON, work_item, serves JSON, steps JSON, inputs JSON, outputs JSON, criteria JSON, round, step, note,
-  pass_name (draft, round N), cap, calls_used, gap)
-- errors(id, step, tool, key, message, status, resolution); actions(id, step, call_id, tool, inputs_short, outcome,
-  artifact_path, duration_s); app_actions(id, app, action, target, content_short, step, result)
-- deliverables(name, format, expected JSON, status, check_result)
-JSON fields: use json_extract(fields, '$.value')."""
+SCHEMA_TEXT = MEMORY_SCHEMA   # the text, in prompts/memory_schema.py

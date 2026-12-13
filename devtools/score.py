@@ -46,6 +46,8 @@ Decisions:
     the estimate engine, V6_ESTIMATE, PRD-15) are
     turned on for dev runs; a holdout gate run leaves them off unless --features on, so a holdout can be scored
     "before" and "after" a part.
+  - --set NAME=VALUE adds one harness setting to a dev run (for example V6_PLAN2=1 and V6_STOP_AFTER_PLAN=1 to try the
+    new plan step alone); refused for a holdout gate, whose settings stay as the entry ships them.
   - A run end the harness had to send as a progress message (after a platform cancel it can't write files) is put
     back into its run log from the trial's progress log (v6 runlog/writer.py, RUN_END_PREFIX).
   - The graded deliverables are copied next to each run log (<run_id>.deliverables/), so the run log, the memory copy
@@ -259,6 +261,8 @@ def main() -> int:
   ap.add_argument("--features", choices=["on", "off"], default="",
                   help="the harness parts behind a setting (v6: V6_COMPUTE, V6_ESTIMATE): on for dev runs, off for a "
                        "holdout gate")
+  ap.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
+                  help="one more harness setting for a dev run, e.g. V6_PLAN2=1 (repeat for more)")
   ap.add_argument("--holdout-gate", action="store_true",
                   help="score holdout tasks for a before/after gate (owner's go only): scores kept, nothing else")
   args = ap.parse_args()
@@ -286,6 +290,10 @@ def main() -> int:
   tasks = [t.strip() for t in args.tasks.split(",") if t.strip()]
   if args.holdout_gate and not set(tasks) <= set(HOLDOUTS):
     ap.error("--holdout-gate scores holdout tasks only")
+  if args.holdout_gate and args.set:
+    ap.error("--set is for dev runs; a holdout gate runs the entry's own settings")
+  if any("=" not in setting or not setting.partition("=")[0].strip() for setting in args.set):
+    ap.error("--set takes NAME=VALUE")
   if set(tasks) & set(HOLDOUTS) and not args.holdout_gate:
     print(f"refused: holdout tasks are never used for tuning: {', '.join(sorted(set(tasks) & set(HOLDOUTS)))}",
           file=sys.stderr)
@@ -325,6 +333,9 @@ def main() -> int:
     features = args.features or ("off" if args.holdout_gate else "on")
     if features == "on":
       env.update({prefix + name: "1" for name in FEATURES})
+    for setting in args.set:   # dev-run settings given on the command line
+      name, _, value = setting.partition("=")
+      env[name.strip()] = value.strip()
     if args.spend_limit:   # the harness stops this task once it has spent what is left
       env[prefix + "USD_LIMIT"] = f"{left:.4f}"
       env[prefix + "PRICES"] = args.prices

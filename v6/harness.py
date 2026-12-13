@@ -19,7 +19,10 @@ everything first, then improve the biggest gaps).
      first plan item (settle document precedence), the scripts' helper in the task container, the tools.
   2. Plan step: the model records the deliverable spec, the work items, the approach and pass 1's items, each with a
      cap; code checks the plan's shape (a draft item per work item, caps within pass 1's ceiling) and sends it back
-     once with the reasons if it fails.
+     once with the reasons if it fails. With V6_PLAN2 on (off by default), the plan step instead runs Boopalan's plan
+     prompt (prompts/plan2.py) with search, read and submit_plan only: the whole plan in one call, stored by code,
+     checked (loop/plan2_check.py) and sent back once. The precedence item is I0. The work loop is unchanged; it waits
+     for the loop PRD (PRD-17). V6_STOP_AFTER_PLAN (dev runs) ends the run after the plan step.
   3. Pass 1, the draft: the plan's items one at a time, each in its own stretch of at most its cap, until they are
      done or pass 1's ceiling is spent (then, within the overrun, only drafts of work items still undrafted).
   4. Improvement rounds: code ranks the gaps (the review's proposals among them), the top few become items capped at
@@ -91,11 +94,13 @@ from .intake.intake import run_intake
 from .intake.overview import make_overview, templates_text
 from .intake.packages import list_packages
 from .intake.task_folder import task_folder
-from .loop.briefs import final_brief, plan_brief, plan_sent_back, replan_brief, review_brief, work_brief
+from .loop.briefs import (final_brief, plan2_brief, plan2_sent_back, plan_brief, plan_sent_back, replan_brief,
+                          review_brief, work_brief)
 from .loop.budget import Budget
 from .loop.entities import Gap, Stretch, Version
 from .loop.gaps import close_gone, closed_gaps, code_gaps, gap_items, rank_gaps
 from .loop.plan_check import check_plan, deliverable_parts, drafted_work_item
+from .loop.plan2_check import check_plan2
 from .loop import resolve
 from .loop.versions import best_version, restore_version, save_version
 from .memory.bridges import install_helper
@@ -177,7 +182,11 @@ class Run:
     """Start, plan, draft, improve in rounds, assemble, hand in; the same end on every way out."""
     try:
       await self._start()
-      await self._plan_step()
+      await (self._plan_step2() if self.settings.plan2 else self._plan_step())
+      if self.settings.stop_after_plan:
+        # A dev run of the plan step alone (V6_STOP_AFTER_PLAN): no work, no hand-in.
+        self.outcome = self.outcome if self.stopped else "stopped after the plan step (V6_STOP_AFTER_PLAN)"
+        return self.final_message
       await self._pass_one()
       await self._rounds()
       self.outcome = self.outcome if self.stopped else (self.ending or "nothing left to work")
@@ -222,7 +231,9 @@ class Run:
     report = await run_intake(session, self.memory, session.workdir, IntakeSettings(time_limit_sec=settings.intake_sec))
     await self._note(f"intake: {report.files_listed} files, {report.files_extracted} extracted, "
                      f"{len(report.failures)} not read, {report.seconds:.0f} s")
-    self.precedence_item = seed_precedence_item(self.memory)
+    # With V6_PLAN2 the precedence item is I0, priority 1 (the plan prompt's highest).
+    self.precedence_item = (seed_precedence_item(self.memory, "I0", 1) if settings.plan2
+                            else seed_precedence_item(self.memory))
 
     # 3. The scripts' helper in the task container, and the tools (app tools are not built yet).
     await install_helper(session, root=settings.task_mem_dir)
@@ -245,6 +256,13 @@ class Run:
                                         memory_schema=f"{self.memory.schema_text()}\n\n{RECORD_FIELDS}",
                                         tools=openai_tools(self.layer.list_tools()), task_packages=packages)
                      for kind in ("plan", "work", "review")}
+    # With V6_PLAN2, the plan step's own opening: Boopalan's prompt alone, and search, read and submit_plan; its
+    # brief carries the instruction, the files and the budget.
+    self.overview = overview
+    if settings.plan2:
+      self.openings["plan2"] = FixedOpening(instructions=instructions("plan2", settings.task_mem_dir),
+                                            task_instruction="", file_overview="", memory_schema="",
+                                            tools=openai_tools(self.layer.plan2_tools()), with_state=False)
 
   # ------------------------------------------------------------------------------------------ plan step
   async def _plan_step(self) -> None:
@@ -279,6 +297,40 @@ class Run:
     for approach in [i for i in self.memory.plan_items() if i.kind == "plan" and i.status != "done"]:
       self.memory.plan_update(approach.item_id, {"status": "done"})
     if report.ok and not self.stopped:
+      built = await scaffold(await self._spec(), self.session, self.memory)
+      await self._note(f"scaffold: {len(built.written)} written, {len(built.left)} left")
+
+  async def _plan_step2(self) -> None:
+    """The plan step with V6_PLAN2 on: Boopalan's plan prompt, the whole plan in one submit_plan call, checked by
+    code and sent back once with the reasons. The precedence item I0 is already in the plan."""
+    # 1. The stretch: the brief (instruction, deliverables, files, requirements, budget), within the plan's calls.
+    self.pass_name = "draft"
+    state = self.budget.state(self.calls)
+    brief = plan2_brief(self.memory, self.session.instruction, self.overview, templates_text(self.memory),
+                        state.usd_left if state.usd_limit else None, state.minutes_left)
+    stretch = Stretch(mode="plan2", phase="plan", label="plan step", max_calls=self.settings.plan_calls, brief=brief)
+    conversation = [{"role": "user", "content": brief}]
+    builder = ContextBuilder(limit_tokens=self.settings.context_limit)
+    await self._stretch(stretch, conversation, builder, self._plan_budget_left)
+    if self.stopped:
+      return
+
+    # 2. The check; once sent back with the reasons if it fails (the send-back gets its few calls in any case).
+    report = check_plan2(self.memory)
+    await self._note(f"plan check: {len(report.problems)} problems")
+    await self._log_plan("plan step", report)
+    if not report.ok:
+      self._remember(conversation, {"role": "user", "content": plan2_sent_back(report)})
+      stretch.max_calls = SEND_BACK_CALLS
+      await self._stretch(stretch, conversation, builder, lambda: not self._new_work_stop())
+      report = check_plan2(self.memory)
+      await self._note(f"plan check after the send-back: {len(report.problems)} problems")
+      await self._log_plan("send-back", report)
+
+    # 3. The approach is settled; once the plan passes, code builds the deliverable's skeleton, as before.
+    for approach in [i for i in self.memory.plan_items() if i.kind == "plan" and i.status != "done"]:
+      self.memory.plan_update(approach.item_id, {"status": "done"})
+    if report.ok and not self.stopped and not self.settings.stop_after_plan:
       built = await scaffold(await self._spec(), self.session, self.memory)
       await self._note(f"scaffold: {len(built.written)} written, {len(built.left)} left")
 
@@ -528,7 +580,7 @@ class Run:
 
       # 3. No tool calls: the plan step and the review are done; work gets a nudge, at most three in a row.
       if not reply.tool_calls:
-        if stretch.mode in ("plan", "review"):
+        if stretch.mode in ("plan", "plan2", "review"):
           return "answered"
         nudges += 1
         if nudges >= MAX_NUDGES:
@@ -745,8 +797,9 @@ class Run:
 
   async def _log_plan(self, event: str, report: Any = None) -> None:
     """One plan record in the run log: the check's result, the counts, and (dev runs) the approach and items."""
-    if report is None:
-      report = check_plan(self.memory, await self._spec(), self.budget.pass1_calls(), self.settings.item_calls)
+    if report is None:   # with V6_PLAN2, its own check (the old one asks for caps and passes it doesn't have)
+      report = (check_plan2(self.memory) if self.settings.plan2 else
+                check_plan(self.memory, await self._spec(), self.budget.pass1_calls(), self.settings.item_calls))
     items = self.memory.plan_items()
     counts: dict[str, int] = {}
     for item in items:
