@@ -25,6 +25,8 @@ Decisions:
     re-run it when an input changes (rerun_solve, PRD-10 requirement 3).
   - A result failing a requirement's limits makes the status "rule failed"; the calculation is still recorded (it
     is what the design gives) and the requirement is marked failed, a gap for the next round.
+  - In the review with V6_PLAN2 (Dec 13), solve recomputes without saving: no calculation records, no requirement
+    status changes, and no outputs; its results come back to the reviewer only.
 """
 
 from __future__ import annotations
@@ -76,7 +78,10 @@ async def run(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
   result, inputs, folder = await run_call(ctx.memory, ctx.session, ctx.workspace, ctx.task_root, ctx.settings, call,
                                           digest)
   recorded, notes = {}, []
-  if result.status == "ok":
+  if result.status == "ok" and ctx.mode == "review2":
+    # The review recomputes without saving (Dec 13): no calculation records, no requirement status changes.
+    notes.append("recomputed for the review: nothing recorded")
+  elif result.status == "ok":
     recorded, notes = record_results(ctx.memory, call, digest, result)
     save_call(ctx.workspace, digest, call, list(recorded.values()))
     notes += await copy_outputs(ctx, folder, call["outputs"])

@@ -20,7 +20,8 @@ Decisions:
   - A missing list is an empty list (an item without writes is the plan check's to report); a missing or wrong
     approach, id, title, work_item or priority is a shape problem.
   - Priority is 1, 2 or 3, as the prompt orders them; a number sent as text ("2") is taken.
-  - Item ids are unique and never "I0", which is the seeded precedence item.
+  - Item ids are unique. (Until Dec 13 "I0" was reserved for the precedence item; precedence now runs before the
+    plan, as its own step.)
   - The problems name the item by its place and id, so the model can fix them in one go.
 """
 
@@ -56,12 +57,10 @@ def parse_plan(args: dict[str, Any]) -> tuple[SubmittedPlan | None, list[str]]:
     problems.append("items: the plan has no items")
   items = [item for n, raw in enumerate(raw_items) if (item := parse_item(raw, n, problems)) is not None]
 
-  # 3. Ids: unique, and not the seeded item's.
+  # 3. Ids: unique.
   seen: set[str] = set()
   for item in items:
-    if item.id == SEEDED:
-      problems.append(f"{item.id}: I0 is the precedence item code adds; number your items from I1")
-    elif item.id in seen:
+    if item.id in seen:
       problems.append(f"{item.id}: the id is used twice")
     seen.add(item.id)
   if problems:

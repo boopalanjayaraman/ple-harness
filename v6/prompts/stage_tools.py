@@ -27,4 +27,21 @@ RECORD_KINDS = """Fields by kind. A source is {"document": the path as the file 
 - deliverable: name, format, expected {template, members, sections, columns, sheets, live_formulas, rows, register, findings}
 Give "id" only to update a record that exists."""
 
+# The memory schema for query in the stages (Dec 13): today's, without pass_name, cap, calls_used and round.
+STAGE_MEMORY_SCHEMA = """Memory database (read-only SQL through the query tool):
+- documents(id, path, kind, size, title, revision, date, status (governing, current, superseded, unknown), rank
+  (1 = highest), basis JSON, intake_flag, pages, extraction, details JSON)
+- pages(id, document_id, location, heading, text, scanned): one row per page, sheet, section or email body
+- doc_tables(id, document_id, location, title, rows JSON, formulas JSON)
+- requirements, facts, findings, decisions, calculations, work_items, cited_names (references): current records, each
+  (id, version, work_item, status, source_document, source_page, clause, quote, quote_checked, fields JSON);
+  records(...) holds every version (current = 1 on the latest)
+- plan_items(id, kind (plan, work, fix), text (the goal; the approach for kind plan), status, priority (1 first),
+  depends_on JSON, work_item, serves JSON, steps JSON, inputs JSON, outputs JSON (its writes), criteria JSON (its
+  done_when), step, note (its report), gap (a fix item's gap and evidence))
+- errors(id, step, tool, key, message, status, resolution); actions(id, step, call_id, tool, inputs_short, outcome,
+  artifact_path, duration_s); app_actions(id, app, action, target, content_short, step, result)
+- deliverables(name, format, expected JSON, status, check_result)
+JSON fields: use json_extract(fields, '$.value')."""
+
 PLAN_FIELDS = "kind (work, fix), text (the goal), serves, steps, inputs, outputs, depends_on, criteria, priority, status, work_item, note"

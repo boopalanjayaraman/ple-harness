@@ -34,7 +34,7 @@
 | stage_precedence.py | PRECEDENCE2 | the precedence item I0's instructions (V6_PLAN2 on) | instructions.py |
 | stage_extract.py | EXTRACT | the extraction step's instructions (PRD-16; not wired in yet) | - |
 | solve_reference.py | SOLVE_REFERENCE, ESTIMATE_REFERENCE | in solve's tool description (V6_PLAN2 on; the second with V6_ESTIMATE) | tools/layer.py |
-| stage_tools.py | RECORD_KINDS, PLAN_FIELDS | record's fields by kind, and plan's fields, in the stages (V6_PLAN2 on); query there carries MEMORY_SCHEMA | tools/layer.py |
+| stage_tools.py | RECORD_KINDS, PLAN_FIELDS, STAGE_MEMORY_SCHEMA | record's fields by kind, plan's fields, and query's memory schema (without the old loop's pass and cap columns), in the stages (V6_PLAN2 on) | tools/layer.py |
 
 Notes for reading them:
   - COMMON, PLAN, WORK, REVIEW, COMPUTE and ESTIMATE pass through str.format: "{{" and "}}" are single braces, and

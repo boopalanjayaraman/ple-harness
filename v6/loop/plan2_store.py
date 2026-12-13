@@ -23,7 +23,7 @@ Decisions:
   - The approach is a plan item of kind plan ("approach"), its open points in its note.
   - The work items become work_item records (once each); the deliverables become deliverable entries, with their
     parts, and the sheets, sections or members their parts name.
-  - A plan submitted again replaces the items of the one before; the seeded precedence item (I0) stays.
+  - A plan submitted again replaces the items of the one before.
 """
 
 from __future__ import annotations
@@ -35,7 +35,6 @@ from ..memory.entities import DeliverableEntry, WorkItem
 from ..memory.memory import Memory
 from .entities import PlannedDeliverable, SubmittedPlan
 from .plan2_parts import SPLIT, is_file, segments
-from .plan2_shape import SEEDED
 
 APPROACH = "approach"
 SHARED = "shared"
@@ -45,8 +44,8 @@ SECTION_FORMATS = ("md", "docx", "txt")
 
 def store_plan(memory: Memory, plan: SubmittedPlan) -> list[str]:
   """Stores the plan; gives back the plan item ids it added."""
-  # 1. An earlier submission's items go; the precedence item stays.
-  memory.remove_plan_items([i.item_id for i in memory.plan_items() if i.item_id != SEEDED])
+  # 1. An earlier submission's items go.
+  memory.remove_plan_items([i.item_id for i in memory.plan_items()])
 
   # 2. The work items (once each) and the deliverables.
   known = {r[0] for r in memory.conn.execute("SELECT work_item FROM records WHERE kind = 'work_item' AND current = 1")}

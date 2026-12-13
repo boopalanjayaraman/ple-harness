@@ -36,7 +36,17 @@ HEADINGS_PER_FILE = 12
 HEADING_CHARS = 60
 
 
-def make_overview(memory: Memory, max_tokens: int) -> str:
+def file_list(memory: Memory) -> str:
+  """The compact file list of the stages' fixed openings (V6_PLAN2, Dec 13): one line per file, its path, title and
+  standing (rank with it, for a ranked document), no headings."""
+  rows = memory.conn.execute("SELECT path, title, status, rank FROM documents ORDER BY path").fetchall()
+  lines = [f"Task files ({len(rows)}): path | title | standing"]
+  lines += [f"- {r['path']} | {' '.join(str(r['title'] or '').split())[:70]} | "
+            f"{r['status'] or 'unknown'}{f' (rank {r[3]})' if r[3] else ''}" for r in rows]
+  return "\n".join(lines)
+
+
+def make_overview(memory: Memory, max_tokens: int, standing: bool = False) -> str:
   rows = memory.conn.execute("SELECT id, path, kind, pages, title, status, rank, intake_flag, extraction "
                              "FROM documents ORDER BY path").fetchall()
   headings = {r["id"]: document_headings(memory, r["id"], r["title"] or "") for r in rows}
@@ -45,7 +55,9 @@ def make_overview(memory: Memory, max_tokens: int) -> str:
   for per_file in (HEADINGS_PER_FILE, 6, 3, 0):
     lines = [f"Task files ({len(rows)}): path | type | pages | title | flags, then the file's headings"]
     for r in rows:
-      precedence = f"{r['status']} (rank {r['rank']})" if r["rank"] else (r["status"] if r["status"] != "unknown" else "")
+      # A document's standing; with standing (the plan step of V6_PLAN2), "unknown" too.
+      precedence = f"{r['status']} (rank {r['rank']})" if r["rank"] else (
+          r["status"] if r["status"] != "unknown" or standing else "")
       flags = [f for f in (precedence, r["intake_flag"] or "", "" if r["extraction"] == "ok" else r["extraction"][:60]) if f]
       lines.append(f"- {r['path']} | {r['kind']} | {r['pages'] or ''} | {(r['title'] or '')[:70]} | {'; '.join(flags)}")
       shown = headings[r["id"]][:per_file]

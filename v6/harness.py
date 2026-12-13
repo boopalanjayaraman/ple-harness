@@ -92,7 +92,7 @@ from .entities import LoopSettings, ModelRequest, NoAnswer
 from .instructions import instructions
 from .intake.entities import IntakeSettings
 from .intake.intake import run_intake
-from .intake.overview import make_overview, templates_text
+from .intake.overview import file_list, make_overview, templates_text
 from .intake.packages import list_packages
 from .intake.task_folder import task_folder
 from .loop.briefs import (final_brief, plan2_brief, plan2_sent_back, plan_brief, plan_sent_back, replan_brief,
@@ -103,7 +103,6 @@ from .loop.gaps import close_gone, closed_gaps, code_gaps, gap_items, rank_gaps
 from .loop.plan_check import check_plan, deliverable_parts, drafted_work_item
 from .loop.item_progress import item_start, progress_mark
 from .loop.plan2_check import check_plan2
-from .loop.plan2_shape import SEEDED
 from .loop.stage_briefs import final2_brief, precedence2_brief, replan2_brief, review2_brief, work2_brief
 from .loop import resolve
 from .loop.versions import best_version, restore_version, save_version
@@ -133,6 +132,7 @@ UNCAPPED = 10**6
 BACKSTOP_CALLS = 3
 STAGES = ("work2", "review2", "final2", "replan2", "precedence2")
 WITH_INSTRUCTION = ("work2", "review2", "final2")   # stages whose fixed opening carries the task instruction
+WITH_FILES = ("work2", "review2")                    # ... and then the compact file list (fix items use work2's)
 NUDGE2 = ("Continue the item with the tools. When each done_when is confirmed, update it to done (plan action=update) "
           "with the report; if it can't be done, mark it blocked with what is missing.")
 BACKSTOP = ("This item has made no progress in its last {calls} calls: no new record and no change in the output. "
@@ -202,7 +202,13 @@ class Run:
     """Start, plan, draft, improve in rounds, assemble, hand in; the same end on every way out."""
     try:
       await self._start()
-      await (self._plan_step2() if self.settings.plan2 else self._plan_step())
+      if self.settings.plan2:
+        # Precedence between intake and the plan (Dec 13); the stages' openings then carry each document's standing.
+        await self._precedence_step2()
+        self._stage_openings()
+        await self._plan_step2()
+      else:
+        await self._plan_step()
       if self.settings.stop_after_plan:
         # A dev run of the plan step alone (V6_STOP_AFTER_PLAN): no work, no hand-in.
         self.outcome = self.outcome if self.stopped else "stopped after the plan step (V6_STOP_AFTER_PLAN)"
@@ -257,9 +263,8 @@ class Run:
     report = await run_intake(session, self.memory, session.workdir, IntakeSettings(time_limit_sec=settings.intake_sec))
     await self._note(f"intake: {report.files_listed} files, {report.files_extracted} extracted, "
                      f"{len(report.failures)} not read, {report.seconds:.0f} s")
-    # With V6_PLAN2 the precedence item is I0, priority 1 (the plan prompt's highest).
-    self.precedence_item = (seed_precedence_item(self.memory, "I0", 1) if settings.plan2
-                            else seed_precedence_item(self.memory))
+    # With V6_PLAN2, precedence is its own step between intake and the plan (Dec 13), not a plan item.
+    self.precedence_item = None if settings.plan2 else seed_precedence_item(self.memory)
 
     # 3. The scripts' helper in the task container, and the tools (app tools are not built yet).
     await install_helper(session, root=settings.task_mem_dir)
@@ -284,18 +289,23 @@ class Run:
                      for kind in ("plan", "work", "review")}
     # With V6_PLAN2, the plan step's own opening: Boopalan's prompt alone, and search, read and submit_plan; its
     # brief carries the instruction, the files and the budget.
-    self.overview = overview
+    self.where = where
     if settings.plan2:
       self.openings["plan2"] = FixedOpening(instructions=instructions("plan2", settings.task_mem_dir),
                                             task_instruction="", file_overview="", memory_schema="",
                                             tools=openai_tools(self.layer.plan2_tools()), with_state=False)
-      # Each stage the same way: its prompt, its own tools, and its brief (no state.json); work, fix, review and final
-      # assembly open with the task instruction, word for word (Dec 13).
-      for kind in STAGES:
-        task = session.instruction if kind in WITH_INSTRUCTION else ""
-        self.openings[kind] = FixedOpening(instructions=instructions(kind, settings.task_mem_dir), task_instruction=task,
-                                           file_overview="", memory_schema="",
-                                           tools=openai_tools(self.layer.stage_tools(kind)), with_state=False)
+      self._stage_openings()
+
+  def _stage_openings(self) -> None:
+    """Each stage's opening (V6_PLAN2): its prompt, its own tools, and no state.json. Work, fix, review and final
+    assembly open with the task instruction, word for word; work, fix and review then with the compact file list
+    (path, title, standing), made again after the precedence step so it carries each document's standing (Dec 13)."""
+    for kind in STAGES:
+      task = self.session.instruction if kind in WITH_INSTRUCTION else ""
+      files = file_list(self.memory) if kind in WITH_FILES else ""
+      self.openings[kind] = FixedOpening(instructions=instructions(kind, self.settings.task_mem_dir),
+                                         task_instruction=task, file_overview=files, memory_schema="",
+                                         tools=openai_tools(self.layer.stage_tools(kind)), with_state=False)
 
   # ------------------------------------------------------------------------------------------ plan step
   async def _plan_step(self) -> None:
@@ -339,7 +349,8 @@ class Run:
     # 1. The stretch: the brief (instruction, deliverables, files, requirements, budget), within the plan's calls.
     self.pass_name = "draft"
     state = self.budget.state(self.calls)
-    brief = plan2_brief(self.memory, self.session.instruction, self.overview, templates_text(self.memory),
+    overview = self.where + make_overview(self.memory, self.settings.overview_tokens, standing=True)
+    brief = plan2_brief(self.memory, self.session.instruction, overview, templates_text(self.memory),
                         state.usd_left if state.usd_limit else None, state.minutes_left)
     stretch = Stretch(mode="plan2", phase="plan", label="plan step", max_calls=self.settings.plan_calls, brief=brief)
     conversation = [{"role": "user", "content": brief}]
@@ -349,14 +360,14 @@ class Run:
       return
 
     # 2. The check; once sent back with the reasons if it fails (the send-back gets its few calls in any case).
-    report = check_plan2(self.memory)
+    report = check_plan2(self.memory, self.output)
     await self._note(f"plan check: {len(report.problems)} problems")
     await self._log_plan("plan step", report)
     if not report.ok:
       self._remember(conversation, {"role": "user", "content": plan2_sent_back(report)})
       stretch.max_calls = SEND_BACK_CALLS
       await self._stretch(stretch, conversation, builder, lambda: not self._new_work_stop())
-      report = check_plan2(self.memory)
+      report = check_plan2(self.memory, self.output)
       await self._note(f"plan check after the send-back: {len(report.problems)} problems")
       await self._log_plan("send-back", report)
 
@@ -399,10 +410,7 @@ class Run:
 
   async def _work_items2(self) -> None:
     """The plan's items, priority 1 first, until none can start or money or time runs out; one re-plan when items
-    remain that can't start (D-48). I0 (document standing) runs before any other item (Dec 13)."""
-    first = self.memory.plan_item(SEEDED)
-    if first is not None and first.status in ("pending", "in progress") and not self._new_work_stop():
-      await self._precedence2(first)
+    remain that can't start (D-48)."""
     while not self.stopped:
       if self._new_work_stop():
         return
@@ -414,7 +422,7 @@ class Run:
           await self._replan2()
           continue
         return
-      await (self._precedence2(item) if item.item_id == SEEDED else self._work_item2(item))
+      await self._work_item2(item)
 
   async def _work_item2(self, item: PlanItem) -> None:
     """One item, with no call cap: done when its prompt's report is in and it changed what it writes; blocked by the
@@ -444,20 +452,16 @@ class Run:
       return
     self.memory.plan_update(item.item_id, {"status": "blocked", "note": f"stopped: {reason}"})
 
-  async def _precedence2(self, item: PlanItem) -> None:
-    """The precedence item I0, with the precedence prompt: done when a document's standing is settled."""
-    self.memory.plan_update(item.item_id, {"status": "in progress", "step": self.calls + 1})
+  async def _precedence_step2(self) -> None:
+    """The precedence step (V6_PLAN2), between intake and the plan (Dec 13): the precedence prompt settles each
+    document's standing; the plan step then sees it. Not a plan item."""
+    self.pass_name = "precedence"
     brief = precedence2_brief(self.memory, self.session.instruction)
-    stretch = Stretch(mode="precedence2", phase="precedence", label="precedence I0", brief=brief, max_calls=UNCAPPED,
-                      item_id=item.item_id)
+    stretch = Stretch(mode="precedence2", phase="precedence", label="precedence", brief=brief, max_calls=UNCAPPED)
     await self._stretch(stretch, [{"role": "user", "content": brief}],
                         ContextBuilder(limit_tokens=self.settings.context_limit), lambda: not self._new_work_stop())
-    if self.memory.plan_item(item.item_id).status in ("done", "blocked"):
-      return
     settled = self.memory.precedence_settled()
-    self.memory.plan_update(item.item_id, {"status": "done" if settled else "blocked",
-                                           "note": self.last_text[:600] if settled else
-                                           "no document's standing was recorded"})
+    await self._note("precedence: " + ("settled" if settled else "no document's standing was recorded"))
 
   async def _review2(self) -> Any:
     """The review, with the review prompt and no call cap: what it submitted, or None."""
@@ -1008,7 +1012,7 @@ class Run:
   async def _log_plan(self, event: str, report: Any = None) -> None:
     """One plan record in the run log: the check's result, the counts, and (dev runs) the approach and items."""
     if report is None:   # with V6_PLAN2, its own check (the old one asks for caps and passes it doesn't have)
-      report = (check_plan2(self.memory) if self.settings.plan2 else
+      report = (check_plan2(self.memory, self.output) if self.settings.plan2 else
                 check_plan(self.memory, await self._spec(), self.budget.pass1_calls(), self.settings.item_calls))
     items = self.memory.plan_items()
     counts: dict[str, int] = {}

@@ -42,7 +42,7 @@ NOT_COVERED = ("governing document without requirements", "cited clause not reco
 MARKS = {"done": "x", "in progress": ">", "blocked": "!", "pending": " "}
 DOCUMENT_TOKENS = 8000
 REQUIREMENT_TOKENS = 20000   # the requirements' compact list is never cut below this (Dec 13)
-REQUIREMENTS_NOTE = "id [work items] document clause: value and unit; the full text with get"
+REQUIREMENTS_NOTE = "id [work items] document clause: value and unit | the rule; the full text with get"
 CHARS_PER_TOKEN = 4
 
 
@@ -72,10 +72,12 @@ def requirement_lines(memory: Memory) -> str:
   lines = []
   for r in memory.conn.execute(
       "SELECT id, work_item, clause, json_extract(fields, '$.document') AS document, json_extract(fields, '$.value') AS "
-      "value, json_extract(fields, '$.unit') AS unit, json_extract(fields, '$.limits') AS limits FROM records WHERE "
-      "kind = 'requirement' AND current = 1 ORDER BY row"):
-    value = " ".join(str(v) for v in (r["value"], r["unit"]) if v not in (None, "")) or limits_text(r["limits"]) or "-"
-    lines.append(f"- {r['id']} [{r['work_item'] or 'all'}] {one_line(r['document'], 60)} {r['clause'] or ''}: {value}")
+      "value, json_extract(fields, '$.unit') AS unit, json_extract(fields, '$.limits') AS limits, json_extract(fields, "
+      "'$.rule') AS rule, wording FROM records WHERE kind = 'requirement' AND current = 1 ORDER BY row"):
+    # The value and unit only when there is one; the rule in at most 100 characters (Dec 13).
+    value = " ".join(str(v) for v in (r["value"], r["unit"]) if v not in (None, "")) or limits_text(r["limits"])
+    lines.append(f"- {r['id']} [{r['work_item'] or 'all'}] {one_line(r['document'], 60)} {r['clause'] or ''}"
+                 + (f": {value}" if value else "") + f" | {one_line(r['rule'] or r['wording'], 100)}")
   return (REQUIREMENTS_NOTE + "\n" + capped(lines, REQUIREMENT_TOKENS, "use list for the rest")) if lines else "none yet"
 
 

@@ -93,6 +93,21 @@ class DecidedTest(unittest.TestCase):
                                                  "follow the instruction.\n1."))
     self.assertIn("A value the task allows as provisional is marked as such", ENGINEERING_RULES)
 
+  def test_one_build_script_and_rule_4_of_the_plan(self):
+    self.assertIn("The deliverable has one build script, /tmp/w/scripts/build.py. Each item adds its part to it and "
+                  "reruns it.", instructions("work2", "/tmp/w"))
+    self.assertIn("The findings item compares the recorded facts and records the findings; code writes the findings "
+                  "list.", instructions("plan2", "/tmp/w"))
+
+  def test_the_review_recomputes_without_saving(self):
+    layer = ToolLayer(session=None, memory=Memory.open(tempfile.mkdtemp()), workspace=tempfile.mkdtemp(),
+                      task_root="/t", output_paths=["/t/o"], settings=LoopSettings(compute=True, plan2=True))
+    layer.set_stretch("review2", 0)
+    result = asyncio.run(layer.call("solve", {"purpose": "recompute", "script": 'RESULT["x"] = Q(2, "m") * 3'}, 1, "c"))
+    self.assertIn("x = 6", result.preview)
+    self.assertIn("nothing recorded", result.preview)
+    self.assertEqual(layer.ctx.memory.conn.execute("SELECT COUNT(*) FROM records").fetchone()[0], 0)
+
   def test_record_query_and_plan_describe_themselves_in_the_stages(self):
     layer = ToolLayer(session=None, memory=Memory.open(tempfile.mkdtemp()), workspace=tempfile.mkdtemp(),
                       task_root="/t", output_paths=["/t/o"], settings=LoopSettings(compute=True))
@@ -101,6 +116,8 @@ class DecidedTest(unittest.TestCase):
                   specs["record"].description)
     self.assertNotIn("calculation", specs["record"].fields["kind"][1])
     self.assertIn("Memory database", specs["query"].description)
+    for column in ("pass_name", "cap", "calls_used", "round"):
+      self.assertNotIn(column, specs["query"].description.split("plan_items(")[1].split("- errors")[0])
     self.assertNotIn("cap", specs["plan"].fields["fields"][1])
 
   def test_briefs_list_requirements_compactly_and_documents_by_file_name(self):
@@ -112,7 +129,7 @@ class DecidedTest(unittest.TestCase):
     memory.add_record(Requirement(rule="minimum cover", source=Source("criteria/Std_Rev3.pdf", "p2", "3.2"),
                                   quote="not less than 36 inches", document="Std Rev 3", value="36", unit="in",
                                   work_item="W01, W02"))
-    self.assertIn("- req-1 [W01, W02] Std Rev 3 3.2: 36 in", requirement_lines(memory))
+    self.assertIn("- req-1 [W01, W02] Std Rev 3 3.2: 36 in | minimum cover", requirement_lines(memory))
     self.assertIn("| file Std_Rev3.pdf |", precedence2_brief(memory, "the task"))
 
 
@@ -220,14 +237,15 @@ class RunTest(unittest.TestCase):
     message, contents, task = self.run_task(script)
     # 1. The stages in order; finish called by the model in final assembly.
     roles = [c.role for c in contents.calls]
-    self.assertEqual(roles, ["plan", "plan", "precedence", "precedence", "work", "work", "work", "review", "fix", "fix",
-                             "review", "final assembly"])
+    self.assertEqual(roles, ["precedence", "precedence", "plan", "plan", "work", "work", "work", "review", "fix", "fix",
+                             "review", "final assembly"])   # precedence before the plan (Dec 13)
     self.assertEqual(message, "Handed in: report.md.")
     # 2. The done rule: refused once, then done with the report.
     first_done = [t for t in contents.tools if t.tool == "plan"][0]
     self.assertEqual(first_done.inputs["id"], "I1")
     items = {i.item_id: i for i in task.memory().plan_items()}
-    self.assertEqual((items["I0"].status, items["I1"].status, items["F1"].status), ("done", "done", "done"))
+    self.assertNotIn("I0", items)
+    self.assertEqual((items["I1"].status, items["F1"].status), ("done", "done"))
     self.assertIn("checked: Summary present", items["I1"].note)
     self.assertIn("evidence: report.md line 2", items["F1"].gap)
     # 3. The gap that came back reached final assembly as an open item; the run says why the loop ended.
@@ -240,6 +258,8 @@ class RunTest(unittest.TestCase):
     sent = json.dumps(reader.rebuild_request(contents, work.call_id))
     self.assertIn("A review and fixes follow the work.", sent)
     self.assertIn("# The task's instruction, word for word", sent)      # work opens with the instruction (Dec 13)
+    self.assertIn("Task files (1): path | title | standing", sent)      # ... then the compact file list
+    self.assertIn("brief.md", sent)
     review = json.dumps(reader.rebuild_request(contents, contents.calls[7].call_id))
     self.assertIn("# The task's instruction, word for word", review)
     self.assertIn("# Money and time left", review)

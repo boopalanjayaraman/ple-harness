@@ -201,7 +201,6 @@ def plan_sent_back(report: PlanCheckReport) -> str:
 PLAN2_SENT_BACK = """The plan check found these problems. Fix them and call submit_plan again with the whole plan, then
 reply "plan ready":
 {problems}"""
-PLAN2_STANDING = "Document standing is settled by item I0, already in the plan."
 PLAN2_REVIEW = "A review and fixes follow the work."
 
 
@@ -209,7 +208,8 @@ def plan2_brief(memory: Memory, instruction: str, overview: str, templates: str,
                 minutes_left: float) -> str:
   """The plan step's brief with V6_PLAN2 on, in Boopalan's order: the task instruction word for word; the
   deliverables (the templates' paths, formats, sheets and columns: the outputs themselves are named in the
-  instruction); the task files with their standing and headings; the requirements already extracted; the budget.
+  instruction); the task files with their standing (settled by the precedence step before the plan, Dec 13) and
+  headings; the requirements already extracted; the budget.
   Put together by concatenation, never str.format: the instruction may hold braces."""
   # 1. The requirements already extracted, counted by document and by work item.
   by_document = memory.conn.execute("SELECT source_document, COUNT(*) FROM records WHERE kind = 'requirement' AND "
@@ -230,7 +230,7 @@ def plan2_brief(memory: Memory, instruction: str, overview: str, templates: str,
   return ("# The task's instruction, word for word\n" + instruction.strip() + "\n\n"
           "# Deliverables\nThe outputs' paths and formats are named in the instruction above. The templates the task "
           "gives, with their sheets and columns:\n" + (templates or "(no file named as a template)") + "\n\n"
-          "# Task files\n" + PLAN2_STANDING + "\n" + overview + "\n\n"
+          "# Task files\n" + overview + "\n\n"
           "# Requirements already extracted\n" + requirements + "\n\n"
           "# Budget\n" + budget)
 

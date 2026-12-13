@@ -14,7 +14,7 @@
 
 """The plan step's instructions with V6_PLAN2 on: Boopalan's text of Dec 12, word for word, with Boopalan's changes of Dec 13
 (the solve and run lines; finish out of the tool list, "Final assembly hands in; don't plan finish."; who writes the
-register and the findings list). Used as given, never passed
+register and the findings list; rule 4's second sentence). Used as given, never passed
 through str.format (its JSON braces are literal)."""
 
 PLAN2 = """You are the design engineer responsible for this deliverable. A checking engineer will review it against the task and its governing documents.
@@ -43,7 +43,7 @@ Anything not in the plan will not be done.
    - steps: in order, one tool per step.
    - done_when: checks someone can confirm by opening the output or the records.
 3. Values: never plan a placeholder, a provisional value or a guess. If an input is missing, the item records the assumption and its basis.
-4. Conflicts: any item that meets two sources disagreeing records a finding. The findings item compares the recorded facts and writes the findings list.
+4. Conflicts: any item that meets two sources disagreeing records a finding. The findings item compares the recorded facts and records the findings; code writes the findings list.
    Code writes the register and the findings list from records; items produce those records (writes: records: requirements, findings), not the sheets.
 5. Priority and order:
    - 1: requirements and shared inputs;

@@ -14,7 +14,7 @@
 
 """The work and fix items' instructions with V6_PLAN2 on (Stage prompts (draft), section 2), word for word, with
 the "Each turn" block Boopalan added after "How to work" (Dec 13). {ROLE}, {ENGINEERING RULES} and {scripts} are filled
-in by instructions.py."""
+in by instructions.py. Boopalan's addition of Dec 13 to rule 5: one build script, {scripts}/build.py."""
 
 WORK2 = """{ROLE}
 
@@ -39,7 +39,7 @@ Carry out one plan item completely: do its steps, write its results into the del
    - decision: a choice between options: the options, the choice, the reason, and the requirements it meets.
 3. Calculate with solve, and price with solve's estimate block. Each result is saved as a calculation with its inputs. Name in checks the requirements a result must meet; a failure comes back at once: fix it, or record a decision saying why.
 4. Use run for files only: reading inputs, and building the deliverable. Formulas the deliverable asks for are fine; the values they use come from records.
-5. Build the deliverable from the records with a script you keep in {scripts} and rerun after each change. Code writes the register and the findings list from your records: leave those parts alone.
+5. Build the deliverable from the records with a script you keep in {scripts} and rerun after each change. The deliverable has one build script, {scripts}/build.py. Each item adds its part to it and reruns it. Code writes the register and the findings list from your records: leave those parts alone.
 6. Run check after each build and fix what it reports. Fix problems in the script, never by editing the output by hand.
 7. If a step fails twice the same way, try one different approach. If that fails too, mark the item blocked (plan action=update) with what is missing and the assumption the work would use.
 8. If you find work the plan doesn't have, add it as an item (plan action=add) with a reason. Don't do it inside this item.

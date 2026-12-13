@@ -47,9 +47,8 @@ import dataclasses
 
 from . import (app, check, finish, get, list_records, look, plan, query, read, record, run, scaffold, search, solve,
                submit_plan, submit_review, write)
-from ..prompts.memory_schema import MEMORY_SCHEMA
 from ..prompts.solve_reference import ESTIMATE_REFERENCE, SOLVE_REFERENCE
-from ..prompts.stage_tools import PLAN_FIELDS, RECORD_KINDS
+from ..prompts.stage_tools import PLAN_FIELDS, RECORD_KINDS, STAGE_MEMORY_SCHEMA
 from .entities import ToolContext, ToolOutput, ToolResult, ToolSpec
 
 CAP_TOKENS = 1500
@@ -210,7 +209,7 @@ def stage_spec(module: Any, settings: Any) -> ToolSpec:
                                fields={**spec.fields, "kind": ("string", kinds),
                                        "fields": ("object", "the kind's fields, as listed above")})
   if module is query:
-    return dataclasses.replace(spec, description=f"Run a read-only SQL query on the memory database.\n{MEMORY_SCHEMA}")
+    return dataclasses.replace(spec, description=f"Run a read-only SQL query on the memory database.\n{STAGE_MEMORY_SCHEMA}")
   if module is plan:
     return dataclasses.replace(spec, description="Add, update or block a plan item.",
                                fields={**spec.fields, "fields": ("object", PLAN_FIELDS)})

@@ -29,7 +29,6 @@ from v6.loop.plan2_parts import covers
 from v6.loop.plan2_shape import parse_plan
 from v6.loop.plan2_store import store_plan
 from v6.memory.memory import Memory
-from v6.memory.precedence_plan import seed_precedence_item
 from v6.prompts.common import COMMON
 from v6.prompts.plan2 import PLAN2
 from v6.prompts.work import WORK
@@ -43,7 +42,7 @@ PLAN = {
     "deliverables": [{"path": "output/out.zip", "format": "zip",
                       "parts": ["out.zip > calc.xlsx > Items", "out.zip > calc.xlsx > Findings", "out.zip > report.md"]}],
     "items": [
-        {"id": "I1", "title": "Record the requirements", "work_item": "shared", "priority": 1, "depends_on": ["I0"],
+        {"id": "I1", "title": "Record the requirements", "work_item": "shared", "priority": 1, "depends_on": [],
          "applies": [], "steps": [{"tool": "search", "does": "find the clauses"}, {"tool": "record", "does": "save"}],
          "writes": ["records: requirements"], "done_when": ["every clause used is recorded"]},
         {"id": "I2", "title": "Design W01", "work_item": "W01", "priority": 2, "depends_on": ["I1"],
@@ -64,9 +63,8 @@ def memory() -> Memory:
 
 
 def stored(plan: dict) -> Memory:
-  """A memory with the seeded I0 and the plan stored."""
+  """A memory with the plan stored (precedence runs before the plan since Dec 13: no I0)."""
   mem = memory()
-  seed_precedence_item(mem, "I0", 1)
   parsed, problems = parse_plan(plan)
   assert parsed is not None, problems
   store_plan(mem, parsed)
@@ -105,12 +103,10 @@ class ShapeTest(unittest.TestCase):
     for expected in ("approach", "priority must be 1, 2 or 3", "I1: the id is used twice", "writes: a list of texts"):
       self.assertIn(expected, text)
 
-  def test_priority_as_text_is_taken_and_I0_is_refused(self):
+  def test_priority_as_text_is_taken(self):
     plan = copy.deepcopy(PLAN)
     plan["items"][0]["priority"] = "1"
     self.assertEqual(parse_plan(plan)[1], [])
-    plan["items"][0]["id"] = "I0"
-    self.assertIn("I0 is the precedence item", "; ".join(parse_plan(plan)[1]))
 
 
 class StoreTest(unittest.TestCase):
@@ -118,13 +114,13 @@ class StoreTest(unittest.TestCase):
   def test_items_keep_their_ids_writes_priority_and_dependencies_with_no_caps(self):
     mem = stored(PLAN)
     items = {i.item_id: i for i in mem.plan_items()}
-    self.assertEqual(set(items), {"I0", "approach", "I1", "I2", "I3", "I4"})
+    self.assertEqual(set(items), {"approach", "I1", "I2", "I3", "I4"})
     design = items["I2"]
     self.assertEqual((design.priority, design.depends_on, design.outputs, design.criteria, design.cap),
                      (2, ["I1"], ["calc.xlsx > Items > W01 rows"], ["W01's row holds its size"], 0))
     self.assertEqual((design.work_item, design.inputs, design.steps[0]), ("W01", ["minimum cover"], "solve: size it"))
     self.assertEqual(items["I1"].work_item, "")                       # shared
-    self.assertEqual((items["I0"].priority, items["approach"].kind), (1, "plan"))
+    self.assertEqual(items["approach"].kind, "plan")
     self.assertIn("which revision governs", items["approach"].note)
 
   def test_work_items_and_deliverables_are_recorded(self):
@@ -136,12 +132,12 @@ class StoreTest(unittest.TestCase):
     self.assertEqual(entry.expected["members"], ["calc.xlsx", "report.md"])
     self.assertEqual([s["name"] for s in entry.expected["sheets"]], ["Items", "Findings"])
 
-  def test_a_plan_submitted_again_replaces_the_one_before_and_keeps_I0(self):
+  def test_a_plan_submitted_again_replaces_the_one_before(self):
     mem = stored(PLAN)
     again = copy.deepcopy(PLAN)
     again["items"] = again["items"][:2]
     store_plan(mem, parse_plan(again)[0])
-    self.assertEqual({i.item_id for i in mem.plan_items()}, {"I0", "approach", "I1", "I2"})
+    self.assertEqual({i.item_id for i in mem.plan_items()}, {"approach", "I1", "I2"})
 
 
 class CheckTest(unittest.TestCase):
@@ -163,6 +159,16 @@ class CheckTest(unittest.TestCase):
                      "I2 step 3: \"calculate\" is not one of the worker's tools", "I2: no done_when",
                      "I2: depends_on I9", "I4: says \"same as\""):
       self.assertIn(expected, problems)
+
+  def test_a_deliverable_outside_the_output_folder_is_sent_back(self):
+    plan = copy.deepcopy(PLAN)
+    plan["deliverables"] = [{"path": "/t/output/out.zip", "format": "zip", "parts": []},
+                            {"path": "/t/output/out.zip > calc.xlsx", "format": "xlsx", "parts": []},
+                            {"path": "/t/notes/x.md", "format": "md", "parts": []}]
+    problems = "; ".join(check_plan2(stored(plan), "/t/output").problems)
+    self.assertNotIn('"/t/output/out.zip" is not', problems)
+    self.assertIn('deliverable "/t/output/out.zip > calc.xlsx" is not one file in the task\'s output folder', problems)
+    self.assertIn('deliverable "/t/notes/x.md" is not one file', problems)
 
   def test_a_write_covers_a_part_named_through_its_zip(self):
     self.assertTrue(covers("calc.xlsx > Items > W01 rows", "out.zip > calc.xlsx > Items"))
@@ -212,24 +218,27 @@ class RunTest(unittest.TestCase):
     script = [call("plan", ("search", {"words": "brief"}), ("submit_plan", first)), answer("plan", "plan ready"),
               call("plan", ("submit_plan", PLAN)), answer("plan", "plan ready"), call("work", ("finish", {}))]
     message, contents = task.run(script)
-    # 1. The request: the prompt word for word, the brief in its order, the step's three tools.
-    request = reader.rebuild_request(contents, contents.calls[0].call_id)
-    tools = [t["function"]["name"] for t in contents.tool_lists[contents.calls[0].tools_id]]
+    # 1. The request: the prompt word for word, the brief in its order, the step's three tools. Precedence runs first
+    #    (Dec 13), so the plan step's first call follows it.
+    first = next(c for c in contents.calls if c.role == "plan")
+    request = reader.rebuild_request(contents, first.call_id)
+    tools = [t["function"]["name"] for t in contents.tool_lists[first.tools_id]]
     self.assertEqual(tools, ["search", "read", "submit_plan"])
     brief = str(request[1]["content"]) if request[0].get("role") == "system" else str(request[0]["content"])
     order = [brief.index(h) for h in ("# The task's instruction, word for word", "# Deliverables", "# Task files",
                                       "# Requirements already extracted", "# Budget")]
     self.assertEqual(order, sorted(order))
-    for line in ("Document standing is settled by item I0, already in the plan.", "A review and fixes follow the work.",
-                 "none yet"):
+    for line in ("A review and fixes follow the work.", "none yet"):
       self.assertIn(line, brief)
+    self.assertNotIn("I0", brief)
     # 2. Checked, sent back once, passed; no work call; the run says why it stopped.
     self.assertEqual([(p.event, p.check_passed) for p in contents.plans],
                      [("plan step", False), ("send-back", True), ("run end", True)])   # the run end uses this check too
-    self.assertEqual([c.role for c in contents.calls], ["plan"] * 4)
-    self.assertIn("I4: no done_when", json.dumps(reader.rebuild_request(contents, contents.calls[2].call_id)))
+    plans = [c for c in contents.calls if c.role == "plan"]
+    self.assertEqual([c.role for c in contents.calls], ["precedence"] + ["plan"] * 4)
+    self.assertIn("I4: no done_when", json.dumps(reader.rebuild_request(contents, plans[2].call_id)))
     self.assertIn("stopped after the plan step", contents.end.outcome)
-    self.assertEqual({i.item_id for i in task.memory().plan_items()}, {"I0", "approach", "I1", "I2", "I3", "I4"})
+    self.assertEqual({i.item_id for i in task.memory().plan_items()}, {"approach", "I1", "I2", "I3", "I4"})
 
 
 class StopAfterPlanTest(unittest.TestCase):

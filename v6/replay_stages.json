@@ -11,7 +11,7 @@
    {
     "name": "submit_plan",
     "arguments": {
-     "approach": "test model: settle precedence (I0), then write W01 into the note; a review follows.",
+     "approach": "test model: write W01 into the note; precedence runs before the plan; a review follows.",
      "work_items": [
       {
        "id": "W01",
@@ -33,9 +33,7 @@
        "title": "test model: write W01 into the note",
        "work_item": "W01",
        "priority": 2,
-       "depends_on": [
-        "I0"
-       ],
+       "depends_on": [],
        "applies": [],
        "steps": [
         {
@@ -59,24 +57,6 @@
  {
   "phase": "plan",
   "text": "plan ready"
- },
- {
-  "phase": "precedence",
-  "tool_calls": [
-   {
-    "name": "record",
-    "arguments": {
-     "kind": "precedence_none",
-     "fields": {
-      "reason": "test model"
-     }
-    }
-   }
-  ]
- },
- {
-  "phase": "precedence",
-  "text": "all documents | unknown | - | test model"
  },
  {
   "phase": "work",
@@ -147,5 +127,23 @@
     }
    }
   ]
+ },
+ {
+  "phase": "precedence",
+  "tool_calls": [
+   {
+    "name": "record",
+    "arguments": {
+     "kind": "precedence_none",
+     "fields": {
+      "reason": "test model"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "phase": "precedence",
+  "text": "all documents | unknown | - | test model"
  }
 ]
