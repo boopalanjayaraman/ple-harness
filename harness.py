@@ -19,7 +19,9 @@
 - `v3`: the task-graph harness (`v3/pipeline.py`);
 - `v4`: the staged pipeline (`v4/pipeline.py`);
 - `v5`: phases with a fresh-eyes review and rounds (`v5/orchestrator.py`);
-- `v6`: one model in one loop, working through code and files (`v6/harness.py`; the earlier v6 is at tag v6-control-copy).
+- `v6`: one model in one loop, working through code and files (`v6/harness.py`; the earlier v6 is at tag v6-control-copy);
+- `v7`: the slim harness: the control's loop with the intake module, a money limit, a finish gate and app tools
+  (`v7/harness.py`).
 
 Shared code lives in `common/`: the model settings and call helpers (`llm.py`), document extraction run in the task
 container (`engkit.py`), and the extraction helpers (`rulekit.py`).
@@ -45,5 +47,8 @@ async def solve(session):
   if HARNESS == "v6":
     from v6 import harness as v6
     return await v6.solve(session)
+  if HARNESS == "v7":
+    from v7 import harness as v7
+    return await v7.solve(session)
   from control import harness as control
   return await control.solve(session)

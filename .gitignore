@@ -14,3 +14,6 @@ v6/dev_trace.json
 
 # The free-run script of the new loop quotes a task file: kept local, never pushed (Dec 14)
 v6/replay_stages.json
+
+# v7 dev-run content switch: never committed, so a submitted entry can never log content (v7/harness.py).
+v7/dev_trace.json

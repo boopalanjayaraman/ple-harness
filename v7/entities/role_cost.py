@@ -1,0 +1,26 @@
+# Copyright 2026 Boopalan Jayaraman
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""RoleCost: one loop role's model calls, tokens and estimated dollars (planner, worker, verifier, fix_round_N)."""
+
+from dataclasses import dataclass
+
+
+@dataclass
+class RoleCost:
+  calls: int = 0
+  prompt_tokens: int = 0
+  cached_tokens: int = 0
+  output_tokens: int = 0
+  thinking_tokens: int = 0
+  cost_usd: float = 0.0

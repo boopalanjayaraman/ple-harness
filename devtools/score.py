@@ -72,7 +72,7 @@ from item_report import find_trials, item_reports, items_markdown, register_figu
 
 HERE = pathlib.Path(__file__).resolve().parent.parent   # the entry (what the kit builds): the repo's top folder
 # The test model's prepared answers, per version (relative to the version's folder); --replay overrides.
-REPLAY = {"v5": "tests/replay_minimal.json", "v6": "replay_loop.json"}
+REPLAY = {"v5": "tests/replay_minimal.json", "v6": "replay_loop.json", "v7": "replay_v7.json"}
 TASKS = ["mv-conveyance-study", "data-center-site-model", "landscape-sheet-revision"]   # one of each kind
 HOLDOUTS = [line.strip() for line in (pathlib.Path(__file__).parent / "holdouts.txt").read_text().splitlines()
             if line.strip() and not line.startswith("#")]
@@ -343,7 +343,8 @@ def main() -> int:
     make_entry(entry, env)
     # Dev-run content in the run log, for a version that has one: on only with this file, which git ignores (never
     # for a holdout gate: its run log keeps numbers only).
-    has_log = (entry / version / "runlog" / "writer.py").exists() or (entry / version / "call_trace.py").exists()
+    has_log = ((entry / version / "runlog" / "writer.py").exists() or (entry / version / "call_trace.py").exists()
+               or version == "v7")   # v7 writes v6's run log
     if has_log and not args.holdout_gate:
       (entry / version / "dev_trace.json").write_text(json.dumps({"dir": f"/logs/agent/{version}"}))
 
