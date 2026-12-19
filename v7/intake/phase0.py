@@ -134,14 +134,14 @@ def add_pdf_extras(memory: Memory, doc: Any, data: bytes, folder: str, scratch: 
     if toc:
       details["outline"] = [[level, title, page] for level, title, page in toc[:300]]
 
-    # 2. Drawing sheets: little text and many vector paths.
+    # 2. Drawing sheets: many vector paths, whatever the page's text length (D-110; it was little text and many
+    # paths). A file triage labels drawing_pdf has every page read as a drawing sheet later (vision.py).
     step = time.monotonic()
     drawings = []
     for number, page in enumerate(pdf, 1):
       if number in scanned:
         continue
-      if len(page.get_text().strip()) < settings.drawing_max_chars and len(page.get_drawings()) >= \
-          settings.drawing_min_paths:
+      if len(page.get_drawings()) >= settings.drawing_min_paths:
         drawings.append(number)
     if drawings:
       details["drawing_pages"] = drawings

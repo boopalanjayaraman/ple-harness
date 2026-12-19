@@ -101,15 +101,14 @@ def promotable(route: Route, kind: str, settings: V7Settings) -> bool:
 
 
 def vision_gate(memory: Memory, doc: Any, status: str) -> int:
-  """1 when some picture of the document passes the gate: a kept standalone image always; scanned and drawing pages
-  (or a drawing card's visual pages) unless the document is superseded or irrelevant."""
+  """1 when some picture of the document passes the gate: a kept standalone image always; scanned and drawing pages,
+  and every page of a file triage labels drawing_pdf (D-110), unless the document is superseded or irrelevant."""
   notes = {r[0] for r in memory.conn.execute("SELECT note FROM images WHERE document_id = ?", (doc["id"],))}
   if "standalone_image" in notes:
     return 1
   if status in SKIP_VISION_STATUSES:
     return 0
-  visual = doc["doc_type"] == "drawing_pdf" and json.loads(doc["visual_pages"] or "[]")
-  return int(bool(notes) or bool(visual))
+  return int(bool(notes) or doc["doc_type"] == "drawing_pdf")
 
 
 def save_route(memory: Memory, doc_id: int, route: Route) -> None:

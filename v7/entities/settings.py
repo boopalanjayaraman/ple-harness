@@ -31,8 +31,10 @@ class V7Settings:
   # Money for the loop after intake (intake is not capped while testing).
   loop_budget_usd: float = 50.0       # V7_LOOP_BUDGET_USD: a runaway fuse for the first baseline runs
   planner_share: float = 0.10         # the planner wraps up at this share of the loop budget ...
-  planner_cap_usd: float = 5.00       # ... or at this many dollars, whichever comes first (Boopalan, Dec 19: $2.50
-                                      # was too little on both baseline tasks)
+  planner_cap_usd: float = 2.50       # ... or at this many dollars, whichever comes first (D-110: back to $2.50,
+                                      # now that the planner only confirms; D-106 had raised it to $5)
+  planner_level: str = "medium"       # D-110: the planner's other calls think at this level (the loop's is high)
+  planner_max_tool_calls: int = 10    # D-110: then it wraps up
   planner_wrap_level: str = "low"     # the planner's wrap-up call thinks at this level ...
   planner_wrap_tokens: int = 8192     # ... and writes at most this many tokens, to end well inside WRAP_UP_SEC
   worker_reserve: float = 0.25        # the worker's first pass wraps up when this share is left
@@ -73,8 +75,8 @@ class V7Settings:
   max_image_side: int = 2000          # pixels, the longer side of every picture sent to the model
   min_image_px: int = 64              # smaller standalone images are icons: skipped
   min_image_bytes: int = 2048
-  drawing_max_chars: int = 1500       # a PDF page with less text than this ...
-  drawing_min_paths: int = 150        # ... and at least this many vector paths is a drawing sheet
+  drawing_min_paths: int = 150        # a PDF page with at least this many vector paths is a drawing sheet, whatever
+                                      # its text length (D-110; the 1,500-character text limit is gone)
   # Routing (rev v1.2): a file is scanned whole only within these sizes; larger ones are indexed and deferred.
   max_auto_scan_tokens: int = 150000       # est. tokens (characters / 4) for a non-governing file, and for XML text
   max_governing_scan_tokens: int = 300000  # est. tokens for a governing file
@@ -114,5 +116,5 @@ class V7Settings:
     return s
 
   def planner_wrap_usd(self) -> float:
-    """Loop money left at which the planner wraps up: min(10 % of the budget, $5) spent."""
+    """Loop money left at which the planner wraps up: min(10 % of the budget, $2.50) spent."""
     return self.loop_budget_usd - min(self.planner_share * self.loop_budget_usd, self.planner_cap_usd)

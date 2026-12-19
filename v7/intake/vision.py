@@ -15,7 +15,7 @@
 
 Decisions:
   - The pictures are those passing the vision gate (router.py): kept standalone images always; scanned pages and
-    drawing sheets unless their document is superseded or irrelevant. A drawing card's visual pages that Phase 0's heuristic did not catch are rendered here
+    drawing sheets unless their document is superseded or irrelevant. A drawing card's pages that Phase 0's heuristic did not catch (all of them, D-110) are rendered here
     first, from one more temporary copy of the PDF, removed afterwards.
   - Each picture goes in a role "user" message (images.py), never in a tool message.
   - max_vision_images 0 means no cap while testing; the number of pictures read is logged either way.
@@ -83,9 +83,10 @@ async def read_picture(caller: IntakeCaller, job: VisionJob) -> VisionNote | Non
 
 
 async def render_visual_pages(session: Any, memory: Memory, settings: V7Settings) -> None:
-  """PNGs for a drawing card's visual pages that have none yet (temporary PDF copy removed afterwards)."""
+  """PNGs for every page of a drawing card that has none yet (D-110: all its pages are drawing sheets, whatever
+  their text length; it was the card's visual pages only). The temporary PDF copy is removed afterwards."""
   cards = memory.conn.execute(
-      "SELECT d.id, d.path, d.size, t.visual_pages FROM documents d JOIN triage_cards t ON t.document_id = d.id "
+      "SELECT d.id, d.path, d.size, d.pages FROM documents d JOIN triage_cards t ON t.document_id = d.id "
       "WHERE t.vision_needed = 1 AND t.doc_type = 'drawing_pdf' AND lower(d.kind) = 'pdf'").fetchall()
   folder = os.path.join(settings.memory_dir, "page_imgs")
   os.makedirs(folder, exist_ok=True)
@@ -93,7 +94,7 @@ async def render_visual_pages(session: Any, memory: Memory, settings: V7Settings
   with tempfile.TemporaryDirectory() as scratch:
     for card in cards:
       have = {r["page"] for r in memory.conn.execute("SELECT page FROM images WHERE document_id = ?", (card["id"],))}
-      wanted = [p for p in json.loads(card["visual_pages"] or "[]") if f"p{p}" not in have]
+      wanted = [p for p in range(1, int(card["pages"] or 0) + 1) if f"p{p}" not in have]
       if not wanted:
         continue
       try:

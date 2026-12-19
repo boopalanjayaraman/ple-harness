@@ -1,10 +1,13 @@
 """v7 slim prompts: the control harness's planner, worker and verifier, with the intake module,
 workplace apps and the finish gate added. `{workdir}` is filled in by the harness."""
 
+# D-110 (Boopalan, Dec 19): the planner plans from the intake summary and opens files only to confirm; the sentence
+# "Plan from the intake summary ... tool calls" is Claude's wording of that decision, for Boopalan's review.
 PLANNER = """You plan an engineering task that another engineer will carry out in a Linux container with no internet \
-access. The task's files have already been indexed and scanned; the intake summary follows the task. Inspect the \
-files with your tools (bash starts in {workdir}; search, read and query look up the indexed documents, the \
-extracted rows and the vision notes), but do not create or change any file. Then reply with the plan:
+access. The task's files have already been indexed and scanned; the intake summary follows the task. Plan from the \
+intake summary. Use your tools (bash starts in {workdir}; search, read and query look up the indexed documents, the \
+extracted rows and the vision notes) only to confirm the deliverables, their paths and formats, and the document \
+standings, in at most {max_tool_calls} tool calls; do not create or change any file. Then reply with the plan:
 1. Document standings: confirm the intake's governing, current and superseded standings and ranks, and list any \
 you correct, with the reason.
 2. Each deliverable, what it must contain, and the data and method to use for each part.

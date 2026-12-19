@@ -188,7 +188,9 @@ class Run:
       await self.run_log.start(log.RunStart(
           time=now(), task="", harness="v7", model=MODEL,
           settings={"level": EFFORT, "prices": vars(settings.prices), "loop_budget_usd": settings.loop_budget_usd,
-                    "planner_wrap_usd": settings.planner_wrap_usd(), "worker_reserve": settings.worker_reserve,
+                    "planner_wrap_usd": settings.planner_wrap_usd(), "planner_level": settings.planner_level,
+                    "planner_max_tool_calls": settings.planner_max_tool_calls,
+                    "drawing_min_paths": settings.drawing_min_paths, "worker_reserve": settings.worker_reserve,
                     "verifier_reserve": settings.verifier_reserve, "min_step_usd": settings.min_step_usd,
                     "usd_limit_total": settings.usd_limit_total, "chunk_pages": settings.chunk_pages,
                     "intake_only": settings.intake_only, "max_output_tokens": MAX_OUTPUT_TOKENS},
@@ -250,7 +252,8 @@ class Run:
     task, intake_summary = session.instruction, self.intake.summary
 
     # 1. The plan, and its Deliverables list read by code. An empty plan is never passed on silently.
-    plan = await self.make_plan(conversation(PLANNER, session, f"{task}\n\n## Intake summary\n{intake_summary}"),
+    planner = PLANNER.replace("{max_tool_calls}", str(settings.planner_max_tool_calls))
+    plan = await self.make_plan(conversation(planner, session, f"{task}\n\n## Intake summary\n{intake_summary}"),
                                 until(1 - PLAN_SHARE))
     await session.log(f"plan: {plan[:1000]}")
     self.deliverables = read_deliverables(plan)
@@ -311,7 +314,9 @@ class Run:
     there is none, the run log says so loudly and the worker is told there is no plan.
     """
     settings, tools = self.settings, self.tools("planner")
-    short = dict(wrap_level=settings.planner_wrap_level, wrap_tokens=settings.planner_wrap_tokens)
+    # D-110: it thinks at planner_level, and runs at most planner_max_tool_calls tool calls before its wrap-up
+    short = dict(wrap_level=settings.planner_wrap_level, wrap_tokens=settings.planner_wrap_tokens,
+                 level=settings.planner_level, max_tool_calls=settings.planner_max_tool_calls)
     end = await self.agent(planning, tools, until_sec, settings.planner_wrap_usd(), "planner", **short)
     if end.text.strip():
       return end.text
@@ -480,25 +485,29 @@ class Run:
       return ToolReply(f"error: {type(exc).__name__}: {exc}", ok=False)
 
   # ------------------------------------------------------------------------------------------ the model loop
-  async def agent(self, messages, tools, until, money_until, role, final=False, wrap_level=None, wrap_tokens=None):
+  async def agent(self, messages, tools, until, money_until, role, final=False, wrap_level=None, wrap_tokens=None,
+                  level=None, max_tool_calls=None):
     """Runs the tool-calling loop on `messages` until the model answers (the control's agent()).
 
     Wraps up once fewer than `until` seconds remain on the task clock, or once no more than `money_until` dollars
     of the loop budget are left. No call starts once the loop's money is spent. When `final` is `True`, updates
     `session.final_message` with each non-empty response. Gives back the answer and how the loop ended.
     `wrap_level` and `wrap_tokens`, when given, are the wrap-up call's thinking level and output cap (the planner's
-    wrap-up, Dec 19: short and quick, so it ends inside WRAP_UP_SEC).
+    wrap-up, Dec 19: short and quick, so it ends inside WRAP_UP_SEC). `level`, when given, is the thinking level of
+    the other calls. `max_tool_calls`, when given, is how many tool calls this step may run: calls past it are
+    answered "not run", and the next call is the wrap-up (the planner, D-110).
     """
     session = self.session
     # head: the start of an answer cut off at the output limit
-    nudges, head, waits = 0, "", iter(RETRY_WAITS)
+    nudges, head, waits, tool_calls = 0, "", iter(RETRY_WAITS), 0
     while True:
       # The money fuse: spent out, no call starts; the answer so far stands.
       if self.meter.loop_spent_out():
         return AgentEnd(head, "money")
       left = session.time_left()  # None when the task has no time limit
       money_wrap = self.meter.loop_left() <= money_until
-      wrap_up = (left is not None and left < until) or money_wrap
+      tools_used_up = max_tool_calls is not None and tool_calls >= max_tool_calls
+      wrap_up = (left is not None and left < until) or money_wrap or tools_used_up
       if wrap_up and messages[-1:] != [WRAP_UP]:  # asked once, also on a retry
         messages.append(dict(WRAP_UP))
       # A call still running when the wrap-up starts is stopped. The wrap-up call
@@ -519,7 +528,7 @@ class Run:
                 messages=marked(messages),
                 tools=tools,
                 tool_choice="none" if wrap_up else "auto",
-                reasoning_effort=(wrap_level if wrap_up and wrap_level else EFFORT),
+                reasoning_effort=(wrap_level if wrap_up and wrap_level else level or EFFORT),
                 max_completion_tokens=(wrap_tokens if wrap_up and wrap_tokens else MAX_OUTPUT_TOKENS),
             ),
             timeout,
@@ -571,6 +580,12 @@ class Run:
       messages.append(turn)
       pictures = []
       for call in turn["tool_calls"]:
+        if max_tool_calls is not None and tool_calls >= max_tool_calls:
+          # every call needs its tool message; past the step's limit it is not run
+          messages.append({"role": "tool", "tool_call_id": call["id"],
+                           "content": f"not run: this step's limit of {max_tool_calls} tool calls is reached"})
+          continue
+        tool_calls += 1
         await session.log(
             f"{call['function']['name']} {call['function']['arguments'][:200]}"
         )

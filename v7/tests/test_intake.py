@@ -376,6 +376,36 @@ class FullIntakeTest(unittest.TestCase):
     self.assertEqual(len(self.seen_pictures), 1)
     self.assertIn("old_site_photo.png", self.seen_pictures[0])
 
+  def test_drawing_sheet_by_paths_whatever_its_text(self):
+    # D-110: 200 vector paths and a long text layer (more than the old 1,500-character limit) is a drawing sheet.
+    import pymupdf
+    doc = pymupdf.open()
+    page = doc.new_page()
+    for n in range(200):
+      page.draw_line((20 + n * 2, 20), (20 + n * 2, 400))
+    for row in range(40):
+      page.insert_text((30, 420 + row * 9), f"NOTE {row}: PIPE REACH {row} 18 IN RCP AT 0.50 % SLOPE, SEE PROFILE", fontsize=6)
+    doc.new_page().insert_text((72, 72), "General notes only.")
+    doc.save(os.path.join(self.work, "plan_sheet.pdf"))
+    memory, _, _ = self.intake(self.standing_handler({"plan_sheet.pdf": "current"}, doc_type="spec"))
+    row = memory.conn.execute("SELECT details FROM documents WHERE path = 'plan_sheet.pdf'").fetchone()
+    self.assertEqual(json.loads(row["details"])["drawing_pages"], [1])
+    self.assertEqual([r[0] for r in memory.conn.execute("SELECT page FROM images")], ["p1"])
+    self.assertEqual(len(self.seen_pictures), 1)
+
+  def test_drawing_pdf_label_reads_every_page(self):
+    # D-110: a file triage labels drawing_pdf has every page read by vision, even text-only pages with few paths
+    # (the Dec 19 estimate run's plan sheets: 0 to 29 paths, 1,200 to 4,100 characters each); not when irrelevant.
+    make_pdf(os.path.join(self.work, "plans_c1_c3.pdf"), ["C-1 cover " * 200, "C-2 storm drain " * 150, "C-3 profile"])
+    make_pdf(os.path.join(self.work, "old_plans.pdf"), ["L-1 landscape", "L-2 landscape"])
+    memory, _, _ = self.intake(self.standing_handler({"plans_c1_c3.pdf": "governing", "old_plans.pdf": "irrelevant"},
+                                                     doc_type="drawing_pdf"))
+    routes = self.route_of(memory)
+    self.assertEqual(routes["plans_c1_c3.pdf"][2], 1)
+    self.assertEqual(routes["old_plans.pdf"][2], 0)
+    self.assertEqual(len(self.seen_pictures), 3)
+    self.assertTrue(all("plans_c1_c3.pdf" in seen for seen in self.seen_pictures))
+
   def test_resume_after_phase2_and_compare_chunk_size(self):
     pages = [f"Clause {n}. Item {n} shall be {n * 10} mm." for n in range(1, 13)]
     make_pdf(os.path.join(self.work, "spec.pdf"), pages)

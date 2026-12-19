@@ -257,14 +257,57 @@ class EmptyPlanTest(unittest.TestCase):
                   "folder", runner.session.logs)
 
 
+class PlannerLimitsTest(unittest.TestCase):
+  """D-110: the planner confirms from the intake summary: medium thinking, at most 10 tool calls, then its wrap-up."""
+
+  setUp, go = HarnessTest.setUp, HarnessTest.go
+
+  def planner_calls(self, model):
+    return [s for s in model.sent if s["phase"] == "planner"]
+
+  def test_ten_tool_calls_then_wrap_up(self):
+    planner = [lambda req: {"text": PLAN} if req.get("tool_choice") == "none" else LOOPING]
+    runner, _, model, records = self.go(Script(planner=planner, **DONE))
+    calls = self.planner_calls(model)
+    self.assertEqual([c["tool_choice"] for c in calls], ["auto"] * 10 + ["none"])
+    self.assertEqual(sum(1 for line in runner.session.logs if line.startswith("bash ")), 10)
+    self.assertEqual(runner.deliverables.state, "listed")
+
+  def test_calls_past_the_limit_are_not_run(self):
+    many = {"tool_calls": [{"name": "bash", "arguments": {"command": f"echo {n}"}} for n in range(4)]}
+    planner = [lambda req: {"text": PLAN} if req.get("tool_choice") == "none" else many]
+    _, _, model, records = self.go(Script(planner=planner, **DONE))
+    calls = self.planner_calls(model)
+    self.assertEqual([c["tool_choice"] for c in calls], ["auto"] * 3 + ["none"])   # 4 + 4 + 2 run, 2 not run
+    replies = [m for m in calls[-1]["messages"] if m["role"] == "tool"]
+    self.assertEqual(len(replies), 12)   # every call answered
+    self.assertEqual(sum(m["content"].startswith("not run: this step's limit of 10 tool calls") for m in replies), 2)
+    self.assertEqual(sum(1 for r in records if r["record"] == "tool_call"), 10 + 1)   # and the worker's write
+
+  def test_planner_thinks_at_medium_and_wraps_up_low(self):
+    planner = [lambda req: {"text": PLAN} if req.get("tool_choice") == "none" else LOOPING]
+    _, _, model, _ = self.go(Script(planner=planner, **DONE))
+    calls = self.planner_calls(model)
+    self.assertTrue(all(c["reasoning_effort"] == "medium" for c in calls[:-1]))
+    self.assertEqual(calls[-1]["reasoning_effort"], "low")
+    self.assertTrue(all(s["reasoning_effort"] not in ("medium", "low") for s in model.sent if s["phase"] == "worker"))
+
+  def test_prompt_states_the_limit(self):
+    _, _, model, _ = self.go(Script(planner=[{"text": PLAN}], **DONE))
+    system = self.planner_calls(model)[0]["messages"][0]["content"]
+    self.assertIn("only to confirm the deliverables, their paths and formats, and the document standings, in at most "
+                  "10 tool calls", system)
+    self.assertNotIn("{max_tool_calls}", system)
+
+
 class MoneySharesTest(unittest.TestCase):
 
   def test_planner_cap(self):
     from v7.entities import V7Settings
-    # $50 fuse: the planner wraps up at $5 spent (Dec 19; was $2.50); at $100 the cap holds ($5, not $10); at $10
-    # it is 10 % ($1).
-    self.assertAlmostEqual(V7Settings(loop_budget_usd=50.0).planner_wrap_usd(), 45.0)
-    self.assertAlmostEqual(V7Settings(loop_budget_usd=100.0).planner_wrap_usd(), 95.0)
+    # $50 fuse: the planner wraps up at $2.50 spent (D-110; D-106 had $5); at $100 the cap holds ($2.50, not $10);
+    # at $10 it is 10 % ($1).
+    self.assertAlmostEqual(V7Settings(loop_budget_usd=50.0).planner_wrap_usd(), 47.5)
+    self.assertAlmostEqual(V7Settings(loop_budget_usd=100.0).planner_wrap_usd(), 97.5)
     self.assertAlmostEqual(V7Settings(loop_budget_usd=10.0).planner_wrap_usd(), 9.0)
 
   def test_defaults(self):
