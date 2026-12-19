@@ -42,6 +42,7 @@ from ..entities import DeliverablesList, GateReport, IntakeResult, OutputFile, V
 from .dxf_check import open_boundaries
 from .files import is_scratch, list_files, read_bytes
 from .recalc import error_cells, recalculated_errors
+from .register_gap import workbooks_in
 
 SENTINEL = re.compile(r"\b(TBD|TODO|PLACEHOLDER)\b", re.I)
 SENTINEL_CASE = re.compile(r"\bXXX\b")
@@ -99,6 +100,21 @@ class Gate:
         await self.check_file(found, extension(found.path), [], report)
     report.failures = report.failures[:MAX_LINES]
     return report
+
+  async def workbooks(self, deliverables: DeliverablesList) -> list[tuple[str, bytes]]:
+    """The delivered workbooks, also those inside a delivered zip, in the gate's scope (the listed files, or the
+    files the run wrote in the output folder): for the register coverage check."""
+    if deliverables.state == "none":
+      return []
+    if deliverables.state == "listed":
+      files = [f for f in [await self.resolve(item.path) for item in deliverables.items] if f is not None]
+    else:
+      files = await self.run_written()
+    out = []
+    for file in files:
+      if file.size and file.path.lower().endswith((".xlsx", ".xlsm", ".zip")):
+        out += workbooks_in(file.path, await read_bytes(self.session, file))
+    return out
 
   async def check_file(self, file: OutputFile, fmt: str, members: list[str], report: GateReport) -> None:
     report.checked.append(file.path)

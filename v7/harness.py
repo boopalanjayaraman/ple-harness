@@ -62,6 +62,7 @@ from .gate.deliverables import read_deliverables
 from .gate.files import list_files
 from .gate.gate import Gate
 from .gate.package import rebuild_zips
+from .gate.register_gap import GapReport, register_gaps
 from .images import count_images, user_image_message
 from .intake.run import copy_summary, run_v7_intake
 from .money import Meter
@@ -248,10 +249,9 @@ class Run:
     worker_wrap, verifier_wrap = budget * settings.worker_reserve, budget * settings.verifier_reserve
     task, intake_summary = session.instruction, self.intake.summary
 
-    # 1. The plan, and its Deliverables list read by code.
-    plan = (await self.agent(conversation(PLANNER, session, f"{task}\n\n## Intake summary\n{intake_summary}"),
-                             self.tools("planner"), until(1 - PLAN_SHARE), settings.planner_wrap_usd(),
-                             "planner")).text
+    # 1. The plan, and its Deliverables list read by code. An empty plan is never passed on silently.
+    plan = await self.make_plan(conversation(PLANNER, session, f"{task}\n\n## Intake summary\n{intake_summary}"),
+                                until(1 - PLAN_SHARE))
     await session.log(f"plan: {plan[:1000]}")
     self.deliverables = read_deliverables(plan)
     await self.note(f"deliverables list: {self.deliverables.state}, {len(self.deliverables.items)} files")
@@ -259,9 +259,14 @@ class Run:
     # 2. The worker's first pass, then the gate.
     work = conversation(WORKER, session, f"{task}\n\n## Plan\n{plan}\n\n## Intake summary\n{intake_summary}")
     end = await self.agent(work, self.tools("worker"), until(CHECK_SHARE), worker_wrap, "worker", final=True)
+    if plan == prompts.NO_PLAN:
+      await self.deliverables_from_first_reply(work)
     await self.exit_if_truncated(end)
     summary = end.text
     summary = await self.gate_loop(work, until(CHECK_SHARE), worker_wrap, "worker", time_for) or summary
+    register_left = ""
+    if settings.register_check:
+      summary, register_left = await self.register_round(work, summary, until(CHECK_SHARE), worker_wrap, time_for)
 
     # 3. The verifier and the fix rounds, each fix round followed by the gate.
     for round_number in range(1, MAX_FIX_ROUNDS + 1):
@@ -270,7 +275,7 @@ class Run:
       review = (
           f"## Task\n{task}\n\n## Plan\n{plan}\n\n## The engineer's"
           f" summary\n{summary}"
-      )
+      ) + (f"\n\n{register_left}" if register_left else "")
       verdict = (await self.agent(conversation(VERIFIER, session, review), self.tools("verifier"),
                                   until(CHECK_SHARE / 2), verifier_wrap, f"verifier_{round_number}")).text
       await session.log(f"verifier: {verdict[:1000]}")
@@ -297,6 +302,86 @@ class Run:
       self.outcome = "money limit" if meter.loop_spent_out() else "time limit"
     await self.package()
     return summary or session.final_message
+
+  async def make_plan(self, planning, until_sec):
+    """The planner's plan (Boopalan, Dec 19, after the baseline's empty plan).
+
+    Its wrap-up call is short and thinks at a low level. An empty answer gets one more wrap-up call (no tools). If
+    that is empty too, the newest planner text with a Deliverables list stands, or else the newest planner text. If
+    there is none, the run log says so loudly and the worker is told there is no plan.
+    """
+    settings, tools = self.settings, self.tools("planner")
+    short = dict(wrap_level=settings.planner_wrap_level, wrap_tokens=settings.planner_wrap_tokens)
+    end = await self.agent(planning, tools, until_sec, settings.planner_wrap_usd(), "planner", **short)
+    if end.text.strip():
+      return end.text
+    await self.note(f"plan empty (the planner ended by {end.how}): asking once more")
+    if not self.meter.loop_spent_out():
+      # money_until at the whole loop budget: this call is a wrap-up at once (no tools, short, low level)
+      end = await self.agent(planning, tools, until_sec, settings.loop_budget_usd, "planner", **short)
+      if end.text.strip():
+        await self.note("plan given on the retry")
+        return end.text
+    texts = [m["content"] for m in planning if m.get("role") == "assistant"
+             and isinstance(m.get("content"), str) and m["content"].strip()]
+    listed = [t for t in texts if read_deliverables(t).state != "missing"]
+    if texts:
+      await self.note("plan empty after one retry: the newest partial planner text stands "
+                      f"({'with' if listed else 'without'} a Deliverables list)")
+      return (listed or texts)[-1]
+    await self.note("ERROR: the planner gave no plan, even after one retry; the worker starts without one")
+    return prompts.NO_PLAN
+
+  async def register_gaps(self):
+    """The register coverage report for the delivered workbooks (D-107 (a)); a report with no register when the
+    deliverables have none or the check fails."""
+    try:
+      return register_gaps(self.memory.conn, await self.gate.workbooks(self.deliverables))
+    except Exception as exc:  # pylint: disable=broad-except
+      await self.note(f"register check failed: {type(exc).__name__}")
+      return GapReport()
+
+  async def register_round(self, work, summary, until_sec, money_wrap, time_for):
+    """The register coverage check (D-107 (a), draft). Only when a delivered workbook holds a register table: its
+    gaps go back to the worker once (it may answer N/A with a reason), never as a gate failure; the gate checks the
+    files again after. Gives back the newest summary and the verifier's checklist of what is still not cited ("" for
+    none). Run-log notes give counts only, never clause text."""
+    report = await self.register_gaps()
+    if not report.register:
+      await self.note("register check: no register table in the deliverables")
+      return summary, ""
+    counts = report.counts()
+    await self.note(f"register check: {report.register_rows} register rows; {counts['keys']} clauses and RFIs, "
+                    f"{counts['uncited']} not cited, {counts['whole_part_only']} cited only as a whole Part")
+    if not report.gaps:
+      return summary, ""
+    if self.cut_off() or not time_for(until_sec) or not self.meter.money_for(money_wrap):
+      await self.note("register check: no time or money left to send the gaps back")
+    else:
+      work.append({"role": "user", "content": prompts.REGISTER_GAPS.format(register=report.register,
+                                                                            gaps=report.text())})
+      end = await self.agent(work, self.tools("worker"), until_sec, money_wrap, "worker", final=True)
+      await self.exit_if_truncated(end)
+      summary = end.text or summary
+      summary = await self.gate_loop(work, until_sec, money_wrap, "worker", time_for) or summary
+      report = await self.register_gaps()
+      counts = report.counts()
+      await self.note(f"register check after the round: {counts['uncited']} not cited, "
+                      f"{counts['whole_part_only']} cited only as a whole Part")
+    left = prompts.VERIFIER_REGISTER.format(register=report.register, gaps=report.text()) if report.gaps else ""
+    return summary, left
+
+  async def deliverables_from_first_reply(self, work):
+    """With no plan (NO_PLAN), the finish gate reads the Deliverables list from the worker's first reply, which
+    NO_PLAN asks for. If that reply has none, the list stays missing and the gate keeps its fallback: it checks
+    the files in the output folder (Boopalan, Dec 19)."""
+    first = next((m["content"] for m in work[2:] if m.get("role") == "assistant"
+                  and isinstance(m.get("content"), str) and m["content"].strip()), "")
+    found = read_deliverables(first)
+    if found.state != "missing":
+      self.deliverables = found
+    await self.note(f"deliverables list from the worker's first reply: {found.state}, {len(found.items)} files"
+                    + ("" if found.state != "missing" else "; the gate checks the output folder"))
 
   async def gate_loop(self, work, until_sec, money_wrap, role, time_for):
     """The finish gate; its failures go back to the worker while retries, time and money allow. Gives back the
@@ -395,12 +480,14 @@ class Run:
       return ToolReply(f"error: {type(exc).__name__}: {exc}", ok=False)
 
   # ------------------------------------------------------------------------------------------ the model loop
-  async def agent(self, messages, tools, until, money_until, role, final=False):
+  async def agent(self, messages, tools, until, money_until, role, final=False, wrap_level=None, wrap_tokens=None):
     """Runs the tool-calling loop on `messages` until the model answers (the control's agent()).
 
     Wraps up once fewer than `until` seconds remain on the task clock, or once no more than `money_until` dollars
     of the loop budget are left. No call starts once the loop's money is spent. When `final` is `True`, updates
     `session.final_message` with each non-empty response. Gives back the answer and how the loop ended.
+    `wrap_level` and `wrap_tokens`, when given, are the wrap-up call's thinking level and output cap (the planner's
+    wrap-up, Dec 19: short and quick, so it ends inside WRAP_UP_SEC).
     """
     session = self.session
     # head: the start of an answer cut off at the output limit
@@ -432,8 +519,8 @@ class Run:
                 messages=marked(messages),
                 tools=tools,
                 tool_choice="none" if wrap_up else "auto",
-                reasoning_effort=EFFORT,
-                max_completion_tokens=MAX_OUTPUT_TOKENS,
+                reasoning_effort=(wrap_level if wrap_up and wrap_level else EFFORT),
+                max_completion_tokens=(wrap_tokens if wrap_up and wrap_tokens else MAX_OUTPUT_TOKENS),
             ),
             timeout,
         )

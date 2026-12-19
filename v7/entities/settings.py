@@ -31,7 +31,10 @@ class V7Settings:
   # Money for the loop after intake (intake is not capped while testing).
   loop_budget_usd: float = 50.0       # V7_LOOP_BUDGET_USD: a runaway fuse for the first baseline runs
   planner_share: float = 0.10         # the planner wraps up at this share of the loop budget ...
-  planner_cap_usd: float = 2.50       # ... or at this many dollars, whichever comes first
+  planner_cap_usd: float = 5.00       # ... or at this many dollars, whichever comes first (Boopalan, Dec 19: $2.50
+                                      # was too little on both baseline tasks)
+  planner_wrap_level: str = "low"     # the planner's wrap-up call thinks at this level ...
+  planner_wrap_tokens: int = 8192     # ... and writes at most this many tokens, to end well inside WRAP_UP_SEC
   worker_reserve: float = 0.25        # the worker's first pass wraps up when this share is left
   verifier_reserve: float = 0.125     # the verifier wraps up when this share is left
   min_step_usd: float = 0.50          # a verifier, fix round or gate retry starts only with this much before its wrap-up
@@ -83,6 +86,8 @@ class V7Settings:
   compare_docs: str = ""              # V7_COMPARE_DOCS: ... these (comma-separated parts of their paths), in a copy
   # Gate.
   gate_max_failures: int = 4
+  register_check: bool = False        # V7_REGISTER_CHECK: the register coverage check (D-107 (a), draft): off until
+                                      # measured alone on the test task
   soffice_timeout_sec: int = 120
 
   @classmethod
@@ -109,5 +114,5 @@ class V7Settings:
     return s
 
   def planner_wrap_usd(self) -> float:
-    """Loop money left at which the planner wraps up: min(10 % of the budget, $2.50) spent."""
+    """Loop money left at which the planner wraps up: min(10 % of the budget, $5) spent."""
     return self.loop_budget_usd - min(self.planner_share * self.loop_budget_usd, self.planner_cap_usd)

@@ -193,12 +193,78 @@ class HarnessTest(unittest.TestCase):
     self.assertFalse(any(m["role"] == "tool" and not isinstance(m["content"], str) for m in second))
 
 
+LOOPING = {"tool_calls": [{"name": "bash", "arguments": {"command": "echo looking"}}]}
+DONE = dict(worker=[write("output/result.md", "Result: 42"), {"text": "done"}], verifier_1=[{"text": "PASS"}])
+
+
+class EmptyPlanTest(unittest.TestCase):
+  """The Dec 19 empty-plan fix: a short, low-level planner wrap-up; one retry; the newest partial plan; a loud note."""
+
+  setUp, go = HarnessTest.setUp, HarnessTest.go
+
+  def worker_prompt(self, model):
+    return next(s for s in model.sent if s["phase"] == "worker")["messages"][1]["content"]
+
+  def test_planner_wrap_up_is_short_and_low(self):
+    planner = [lambda req: {"text": PLAN} if req.get("tool_choice") == "none" else LOOPING]
+    # $0.20 loop budget: the planner wraps up after 10 % ($0.02, about three calls).
+    _, _, model, _ = self.go(Script(planner=planner, **DONE), loop_budget_usd=0.20)
+    calls = [s for s in model.sent if s["phase"] == "planner"]
+    self.assertEqual(calls[-1]["tool_choice"], "none")
+    self.assertEqual((calls[-1]["reasoning_effort"], calls[-1]["max_completion_tokens"]), ("low", 8192))
+    self.assertTrue(all(c["reasoning_effort"] != "low" for c in calls[:-1]))   # only the wrap-up is low
+    worker_wrap = [s for s in model.sent if s["phase"] == "worker" and s["tool_choice"] == "none"]
+    self.assertTrue(all(s["reasoning_effort"] != "low" for s in worker_wrap))
+
+  def test_empty_plan_gets_one_retry(self):
+    planner = [lambda req: {"text": PLAN} if req.get("tool_choice") == "none" else {"text": ""}]
+    runner, _, model, _ = self.go(Script(planner=planner, **DONE))
+    self.assertIn(PLAN, self.worker_prompt(model))
+    self.assertEqual(runner.deliverables.state, "listed")
+    self.assertIn("plan given on the retry", runner.session.logs)
+    self.assertEqual([s["tool_choice"] for s in model.sent if s["phase"] == "planner"][-1], "none")
+
+  def test_newest_partial_plan_stands(self):
+    partial = "Partial plan.\n\n## Deliverables\noutput/result.md | md\n"
+    planner = [{"text": partial, **LOOPING}, {"text": ""}]
+    runner, _, model, _ = self.go(Script(planner=planner, **DONE))
+    self.assertIn(partial, self.worker_prompt(model))
+    self.assertEqual(runner.deliverables.state, "listed")
+    self.assertIn("plan empty after one retry: the newest partial planner text stands (with a Deliverables list)",
+                  runner.session.logs)
+
+  def test_no_plan_is_said_loudly(self):
+    runner, _, model, _ = self.go(Script(planner=[{"text": ""}], **DONE))
+    self.assertIn(prompts.NO_PLAN, self.worker_prompt(model))
+    self.assertIn("ERROR: the planner gave no plan, even after one retry; the worker starts without one",
+                  runner.session.logs)
+    self.assertEqual(runner.outcome, "finished")   # the worker still works and delivers
+
+  def test_no_plan_gate_reads_worker_first_reply(self):
+    first = {"text": "Short plan.\n\n## Deliverables\noutput/result.md | md\n",
+             **write("output/result.md", "Result: 42")}
+    script = Script(planner=[{"text": ""}], worker=[first, {"text": "done"}], verifier_1=[{"text": "PASS"}])
+    runner, _, _, records = self.go(script)
+    self.assertEqual(runner.deliverables.state, "listed")
+    self.assertEqual([d.path for d in runner.deliverables.items], ["output/result.md"])
+    self.assertEqual(next(r for r in records if r["record"] == "gate")["scope"], "listed")
+
+  def test_no_plan_and_no_list_keeps_output_folder_fallback(self):
+    runner, _, _, records = self.go(Script(planner=[{"text": ""}], **DONE))
+    self.assertEqual(runner.deliverables.state, "missing")
+    self.assertEqual(next(r for r in records if r["record"] == "gate")["scope"], "output folder")
+    self.assertIn("deliverables list from the worker's first reply: missing, 0 files; the gate checks the output "
+                  "folder", runner.session.logs)
+
+
 class MoneySharesTest(unittest.TestCase):
 
   def test_planner_cap(self):
     from v7.entities import V7Settings
-    # $50 fuse: the planner wraps up at $2.50 spent (not $5); at $10 it is 10 % ($1).
-    self.assertAlmostEqual(V7Settings(loop_budget_usd=50.0).planner_wrap_usd(), 47.5)
+    # $50 fuse: the planner wraps up at $5 spent (Dec 19; was $2.50); at $100 the cap holds ($5, not $10); at $10
+    # it is 10 % ($1).
+    self.assertAlmostEqual(V7Settings(loop_budget_usd=50.0).planner_wrap_usd(), 45.0)
+    self.assertAlmostEqual(V7Settings(loop_budget_usd=100.0).planner_wrap_usd(), 95.0)
     self.assertAlmostEqual(V7Settings(loop_budget_usd=10.0).planner_wrap_usd(), 9.0)
 
   def test_defaults(self):

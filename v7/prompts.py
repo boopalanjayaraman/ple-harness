@@ -46,10 +46,31 @@ Fix them, then reply with your updated summary."""
 
 IMAGE_FOLLOWS = "The image follows in the next message."
 
+# Drafted by Claude for Boopalan's review (D-107 (a), the register coverage check; not in the PRD prompts).
+# Sent to the worker once, after its first pass and the finish gate.
+REGISTER_GAPS = """The harness compared the register in {register} with the clauses intake extracted from the \
+governing documents and the answered RFIs. These are not cited by their own clause number or RFI id:
+{gaps}
+For each one, add a register row that cites it, or write "N/A: <reason>" for it in your summary when it does not \
+belong in the register. Then reply with your updated summary."""
+
+# Added to the verifier's review: what the register still does not cite after that one round.
+VERIFIER_REGISTER = """## Register coverage (from the harness)
+After one round of fixes, the register in {register} still does not cite these by their own clause number or RFI \
+id:
+{gaps}
+Check each one: it must be in the register, or the engineer's summary must give it as N/A with a reason that holds."""
+
 # Appended to the intake's Phase 2 precedence prompt (PRD-V7S-03 Phase 2).
 PRECEDENCE_REVISION_RULE = """Treat numeric Mod, Modification, Amendment, Amd, Addendum, Rev, Revision, and Version \
 tokens on matching document families as sequential revisions of the same base document: the highest or latest \
 number supersedes earlier ones unless the text explicitly says it is additive or leaves earlier sections active."""
+
+# Boopalan's text (Dec 19): the plan the worker gets when the planner gave none, even after one retry. The finish
+# gate then reads the Deliverables list from the worker's first reply.
+NO_PLAN = ("No plan was produced. In your first reply, write a short plan: a 'Deliverables' list with one line per "
+           "file as path | format (or 'none'), and the governing documents and answered clarifications (RFIs) the "
+           "work must cover. Then carry it out.")
 
 # Added by Claude (not in the PRD prompts): the text of the user message that carries the pictures after a turn's
 # tool results.
